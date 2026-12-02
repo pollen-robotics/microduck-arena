@@ -34,6 +34,7 @@ one `mj_step`, and every duck's servos are driven a fifth time before the
 forward pass. A lone duck, on a lane or a stage, is a troupe of one.
 """
 
+import math
 import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -68,7 +69,7 @@ COLLAPSE_S = 2.0
 @dataclass(frozen=True)
 class RunOutcome:
     seed: int
-    status: str  # "finish" | "fall" | "timeout" | "caught" (moving under a red light)
+    status: str  # "finish" | "fall" | "timeout" | "caught" (moving under a red light) | "missed" (a slalom gate)
     time_s: float | None
     progress_m: float
     # Where the start line landed in course coordinates, after settling. Exposed
@@ -83,6 +84,12 @@ class RunOutcome:
     # The index in `trace` of the step a duck was caught on; its trace runs on
     # COLLAPSE_S more seconds, past the time limit if need be.
     caught_frame: int | None = None
+    # A slalom's gates (arena.manifest.Gates): how many the duck missed, the first it missed (1-based;
+    # None if it made them all), and the time on the clock at the line, kept even when a missed gate
+    # makes the run a DNF. All None on a lane without gates.
+    gates_missed: int | None = None
+    missed_gate: int | None = None
+    clock_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -198,7 +205,8 @@ class _Duck:
         return DEFAULT_POSE + self.last_action * ACTION_SCALE
 
 
-def _step(model, data, ducks: Sequence[_Duck], commands: Sequence[np.ndarray], crossed=None) -> int | None:
+def _step(model, data, ducks: Sequence[_Duck], commands: Sequence[np.ndarray], crossed=None,
+          pre_step=None) -> int | None:
     """One control step of the shared physics: every duck observes the same
     state and acts on its own command; then each substep drives every duck's
     servos before its one mj_step, and every duck's servos are driven once more
@@ -212,6 +220,8 @@ def _step(model, data, ducks: Sequence[_Duck], commands: Sequence[np.ndarray], c
     for substep in range(DECIMATION):
         for duck, target in zip(ducks, targets):
             duck.servos.drive(data, target)
+        if pre_step is not None:
+            pre_step(model, data)
         mujoco.mj_step(model, data)
         if first is None and crossed is not None and crossed():
             first = substep
@@ -225,11 +235,16 @@ class _Sim:
     """One run's simulation between control steps: the physics, every duck on it, and the sites
     whose points it reads (a tug's string; none on a lane or a stage)."""
 
-    def __init__(self, model, data, ducks: list[_Duck], sites=()):
+    def __init__(self, model, data, ducks: list[_Duck], sites=(), pre_step=None):
         self.model, self.data, self.ducks, self.sites = model, data, ducks, sites
+        # A force written before every physics step (a snowboard's edges, arena.snowboard); None
+        # on every other event.
+        self.pre_step = pre_step
 
     def step(self, commands: Sequence[np.ndarray], crossed=None) -> int | None:
-        return _step(self.model, self.data, self.ducks, commands, crossed)
+        if self.pre_step is None:  # every Pollen event: _step exactly as it always was called
+            return _step(self.model, self.data, self.ducks, commands, crossed)
+        return _step(self.model, self.data, self.ducks, commands, crossed, self.pre_step)
 
     def record(self, frames: np.ndarray) -> None:
         """This step's frame of every duck, into `frames`, (ducks, TRACE_WIDTH)."""
@@ -275,7 +290,7 @@ def _start(
     mujoco.mj_forward(model, data)
 
     ducks = [_Duck(data, adr, each, policy) for adr, each, policy in zip(adrs, servos, policies)]
-    sim = _Sim(model, data, ducks, sites)
+    sim = _Sim(model, data, ducks, sites, _pre_step(manifest, model))
     # Settle with the policies running and the clock stopped: nobody is timed on
     # standing up.
     settle_steps = round(manifest.start.settle_s / CTRL_DT)
@@ -319,17 +334,88 @@ class _LightSteps:
         return cls(red=red, mark=mark, watch=watch)
 
 
-def _steered(steering: Steering, data, adr, command: np.ndarray) -> np.ndarray:
+def _pre_step(manifest: Manifest, model):
+    """A snowboard with edges grips through a force before each physics step; nothing else does."""
+    board = getattr(manifest, "board", None)
+    if board is None or board.kind != "edges":
+        return None
+    from .snowboard import EdgeModel
+
+    return EdgeModel(model, board)
+
+
+def _heading(model, data, adr, heading_deg: float) -> float:
+    """The duck's heading against the lane's: its board's nose on a snowboard (the trunk can twist
+    on its hips above it), else its trunk's yaw less the heading it started at."""
+    if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "board") >= 0:
+        from .snowboard import board_heading
+
+        return board_heading(model, data)
+    w, qx, qy, qz = (float(v) for v in data.qpos[adr.free + 3:adr.free + 7])
+    yaw = np.arctan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+    return float(yaw - np.radians(heading_deg))
+
+
+def _steered(steering: Steering, data, adr, command: np.ndarray, model=None, heading_deg: float = 0.0,
+             target=None) -> np.ndarray:
     """`command` with its yaw rate turning the duck toward the lane's centre line
     (y = 0) `lookahead_m` ahead of it, from where it stands at the start of this
     control step: the state the duck observes (arena.manifest.Steering)."""
     y = float(data.qpos[adr.free + 1])
-    w, qx, qy, qz = (float(v) for v in data.qpos[adr.free + 3:adr.free + 7])
-    yaw = np.arctan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
-    error = (np.arctan2(-y, steering.lookahead_m) - yaw + np.pi) % (2.0 * np.pi) - np.pi
+    if model is None:
+        w, qx, qy, qz = (float(v) for v in data.qpos[adr.free + 3:adr.free + 7])
+        yaw = np.arctan2(2.0 * (w * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+    else:
+        yaw = _heading(model, data, adr, heading_deg)
+    # Toward the lane's centre line lookahead_m ahead, or on a slalom toward the next gate's centre
+    # `target` = (its y, how far ahead it is, never nearer than lookahead_m).
+    aim_y, ahead = (0.0, steering.lookahead_m) if target is None else target
+    error = (np.arctan2(aim_y - y, ahead) - yaw + np.pi) % (2.0 * np.pi) - np.pi
     steered = command.copy()
     steered[2] = np.clip(steering.gain * error, -steering.max_yaw_rate, steering.max_yaw_rate)
     return steered
+
+
+def racing_line_y(gates, x: float, lead_m: float, inside_m: float) -> float:
+    """The drawn slalom line's y at `x` down the lane (arena.manifest.Steering.line_lead_m):
+    y = s A' cos(pi (x - x_1 + lead) / S) for gates alternating +-A every S metres from x_1, its apex lead_m
+    before each gate and A' chosen so it crosses each gate inside_m nearer the fall line than the gate's
+    centre; the centre line (0) from half a spacing past the last gate."""
+    x_m, y_m = gates.x_m, gates.y_m
+    spacing = (x_m[1] - x_m[0]) if len(x_m) > 1 else 1.5
+    if x > x_m[-1] + spacing / 2:
+        return 0.0
+    amplitude = (abs(y_m[0]) - inside_m) / math.cos(math.pi * lead_m / spacing)
+    return math.copysign(amplitude, y_m[0]) * math.cos(math.pi * (x - x_m[0] + lead_m) / spacing)
+
+
+# The tilt command (arena.manifest.Steering.tilt_command). Board: wheelbase 0.20 m, steer
+# = +-2 x roll, so a roll phi turns at curvature 2 tan(2 phi) / wheelbase; wheel lift starts near 2.6 degrees.
+TILT_MAX = math.radians(2.4)  # phi* clip, under wheel lift; the command slot carries phi* / TILT_MAX
+LEAN_MAX = math.radians(7.0)  # theta* clip, under the ~8 degree heelside tip limit; the slot carries theta* / LEAN_MAX
+WHEELBASE_M = 0.20
+KAPPA_MAX = 2.0 * math.tan(2.0 * TILT_MAX) / WHEELBASE_M  # 0.84 /m
+PREVIEW_S = 0.25  # pure-pursuit preview time (the reviews' 0.2-0.3 s guess; not yet measured)
+
+
+def tilt_targets(gates, steering, x: float, y: float, heading: float, speed: float,
+                 steer_ratio: float = 2.0) -> tuple[float, float, float]:
+    """(phi* / TILT_MAX, theta* / LEAN_MAX, the yaw-rate cap): pure pursuit on the drawn line from (x, y) on
+    `heading`, previewed speed x PREVIEW_S ahead (0.15-0.5 m). kappa > 0 turns toward +y, the heel side; the
+    deck then rolls heel edge down (phi* < 0) and the rider leans back (theta* > 0)."""
+    preview = min(max(speed * PREVIEW_S, 0.15), 0.5)
+    px = x + preview
+    py = racing_line_y(gates, px, steering.line_lead_m, steering.line_inside_m)
+    alpha = math.atan2(py - y, preview) - heading
+    alpha = (alpha + math.pi) % (2.0 * math.pi) - math.pi
+    kappa = 2.0 * math.sin(alpha) / math.hypot(preview, py - y)
+    # steer_ratio: the board's truck steer per radian of roll (2.0, the old formula, unless [steering] steer_aware).
+    kappa_max = 2.0 * math.tan(steer_ratio * TILT_MAX) / WHEELBASE_M
+    kappa = max(-kappa_max, min(kappa_max, kappa))
+    phi = -math.atan(WHEELBASE_M * kappa / 2.0) / steer_ratio
+    theta = math.atan(speed * speed * kappa / 9.81)
+    return (max(-1.0, min(1.0, phi / TILT_MAX)), max(-steering.lean_clip, min(steering.lean_clip, theta / LEAN_MAX)),
+            max(speed * kappa_max, 0.3))
 
 
 def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) -> RunOutcome:
@@ -351,7 +437,9 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
     if lights is not None:
         stand = command.copy()
         stand[0:3] = 0.0
-    sim, settle, _ = _start(manifest, model, [policy], [0.0], seed, [command if stand is None else stand])
+    sim, settle, _ = _start(
+        manifest, model, [policy], [manifest.start.heading_deg], seed, [command if stand is None else stand]
+    )
     data, adr = sim.data, sim.ducks[0].adr
 
     direction = ramp_dir(manifest.course.slope_deg)
@@ -378,6 +466,22 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
     # nor under a red light, where it is asked to stand still.
     steering = manifest.steering
 
+    gates = manifest.gates
+    next_gate, missed, first_missed = 0, 0, None
+
+    def aim():
+        """The hold's target on a slalom: the next gate's centre, or the centre line past the last.
+        With a drawn line ([steering] line_lead_m), a point lookahead_m ahead on it (racing_line_y)."""
+        if gates is None:
+            return None
+        here = float(direction @ data.qpos[0:3]) - start_progress
+        if steering is not None and steering.line_lead_m is not None:
+            ahead = here + steering.lookahead_m
+            return racing_line_y(gates, ahead, steering.line_lead_m, steering.line_inside_m), steering.lookahead_m
+        if next_gate >= len(gates.x_m):
+            return None
+        return gates.y_m[next_gate], max(gates.x_m[next_gate] - here, steering.lookahead_m)
+
     def past_the_line() -> bool:
         return float(direction @ data.qpos[0:3]) - start_progress >= manifest.course.length_m
 
@@ -385,7 +489,16 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
         if lights is not None and schedule.red[step]:
             asked = stand
         elif steering is not None:
-            asked = _steered(steering, data, adr, command)
+            asked = _steered(steering, data, adr, command, model, manifest.start.heading_deg, aim())
+            if steering.tilt_command and gates is not None:
+                here = float(direction @ data.qpos[0:3]) - start_progress
+                speed = float(np.linalg.norm(data.qvel[adr.free:adr.free + 2]))
+                phi_s, theta_s, cap = tilt_targets(gates, steering, here, float(data.qpos[adr.free + 1]),
+                                                   _heading(model, data, adr, manifest.start.heading_deg), speed,
+                                                   manifest.board.steer_per_roll if steering.steer_aware else 2.0)
+                asked = asked.copy()
+                asked[2] = float(np.clip(asked[2], -cap, cap))
+                asked[7], asked[8] = phi_s, theta_s
         else:
             asked = command
         # The line is timed to the physics step that crosses it (5 ms), not to
@@ -427,6 +540,13 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
                 break
 
         progress = float(direction @ data.qpos[0:3]) - start_progress
+        # A slalom's gates, judged as the trunk crosses each one's line: inside its window or not.
+        while gates is not None and next_gate < len(gates.x_m) and progress >= gates.x_m[next_gate]:
+            y = float(data.qpos[adr.free + 1])
+            if abs(y - gates.y_m[next_gate]) > gates.width_m / 2:
+                missed += 1
+                first_missed = first_missed or next_gate + 1
+            next_gate += 1
         if crossing is not None:
             status = "finish"
             time_s = (step * DECIMATION + crossing + 1) * TIMESTEP
@@ -443,6 +563,11 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
             sim.record(frames[:, written])
             written += 1
 
+    # A missed slalom gate is a DNF, finish line or not; the run plays on to its end for the replay.
+    # A fall stays a fall.
+    clock_s = time_s
+    if gates is not None and missed and status != "fall":
+        status, time_s = "missed", None
     return RunOutcome(
         seed=seed,
         status=status,
@@ -452,6 +577,9 @@ def run_once(manifest: Manifest, policy, seed: int, model=None, command=None) ->
         trace=frames[0, :written].copy(),
         settle=settle[0],
         caught_frame=caught_frame,
+        gates_missed=None if gates is None else int(missed),
+        missed_gate=None if gates is None else first_missed,
+        clock_s=None if gates is None else clock_s,
     )
 
 

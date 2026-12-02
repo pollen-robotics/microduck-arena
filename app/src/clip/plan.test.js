@@ -33,6 +33,13 @@ describe("clipPlan", () => {
     expect([0, 30, 60, 74, 75, 200].map((i) => travelAt(plan, i))).toEqual([0, 0.5, 1, 1, 1, 1]);
   });
 
+  it("takes a longer opening from the event's [clip.intro]: its title shows for title_s, the travel runs travel_s", () => {
+    const plan = clipPlan(200, 12, 26, { seconds: 7, travel_s: 6.5, title_s: 2.6 });
+    expect(plan).toMatchObject({ intro: 175, travel: 163, title: 65 });
+    expect(plan.tapeEnd).toBe(175 + 113);
+    expect(clipPlan(200, 12, 26)).toMatchObject({ intro: 75, travel: 60, title: 75 });
+  });
+
   it("runs a lights clip's tape at life speed to its slowest lane, cut at the ceiling", () => {
     expect(clipPlan(3000, 60, 26)).toMatchObject({ stride: 2, steps: 3026, tape: 1513 }); // every lane out of time: the limit
     expect(clipPlan(3100, 60, 26)).toMatchObject({ steps: 3026 }); // a collapse past the limit is cut there

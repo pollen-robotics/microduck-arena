@@ -17,7 +17,7 @@ from .constants import CMD_SIZE, CTRL_DT
 
 EVENTS_DIR = Path(__file__).parent / "events"
 
-RIGS = ("legs", "rollers")
+RIGS = ("legs", "rollers", "snowboard")  # snowboard: a duck on a board (arena/snowboard.py)
 
 # What KIND of event this is, for the front page's label. A race is timed over
 # a course, a showcase is judged by vote rather than measured at all, a versus
@@ -112,6 +112,9 @@ class Start:
     settle_s: float
     joint_rad: float
     yaw_deg: float
+    # The duck's heading at the start of a lane, before the perturbation: 0 faces down the lane.
+    # A snowboarder stands sideways, -90 (left foot downhill).
+    heading_deg: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -195,9 +198,71 @@ class Steering:
     lookahead_m: float
     gain: float
     max_yaw_rate: float
+    # on a slalom, aim lookahead_m ahead on a DRAWN LINE instead of at the next gate's centre. The
+    # line is a cosine through the gates whose apex sits line_lead_m before each gate, passing each gate
+    # line_inside_m nearer the fall line than its centre (0: through the centre; the window's half-width:
+    # the fastest, straightest line). None: the gate-centre hold, as before.
+    line_lead_m: float | None = None
+    line_inside_m: float = 0.0
+    # with a drawn line, also write the turn's targets
+    # into the command's first two body slots: the deck tilt phi* / TILT_MAX and the coordinated lean
+    # theta* / LEAN_MAX (arena.runner.tilt_targets), from pure pursuit on the line; and cap the yaw ask at what
+    # the board can turn at its speed.
+    tilt_command: bool = False
+    # how far the lean slot may go, in units of LEAN_MAX (7 deg).
+    # 1.0 as before; 2.0 lets theta* reach 14 deg, the lean a coordinated turn needs at 1.4-2 m/s. The scale is unchanged.
+    lean_clip: float = 1.0
+    # compute phi*, the curvature limit and the yaw cap for the
+    # board's real steer_per_roll. False keeps the old 2:1 formula, so events scored before stay reproducible.
+    steer_aware: bool = False
 
     def to_dict(self) -> dict:
-        return {"lookahead_m": self.lookahead_m, "gain": self.gain, "max_yaw_rate": self.max_yaw_rate}
+        d = {"lookahead_m": self.lookahead_m, "gain": self.gain, "max_yaw_rate": self.max_yaw_rate}
+        if self.line_lead_m is not None:
+            d.update(line_lead_m=self.line_lead_m, line_inside_m=self.line_inside_m)
+        if self.tilt_command:
+            d["tilt_command"] = True
+            if self.lean_clip != 1.0:
+                d["lean_clip"] = self.lean_clip
+            if self.steer_aware:
+                d["steer_aware"] = True
+        return d
+
+
+@dataclass(frozen=True)
+class Gates:
+    """A slalom line down a lane : gate k is a window `width_m` wide
+    centred `y_m[k]` across the lane, `x_m[k]` down it from the start line, alternating sides as a
+    slalom does. The duck's trunk must cross each gate's line inside its window. As in ski racing,
+    a gate missed is a DNF (status "missed"): the run counts as unfinished, scored at the time limit
+    like a fall, even if the duck crosses the finish line.
+
+    On a lane with a heading hold, the hold aims at the next gate's centre instead of the lane's
+    centre line: the Arena steers the duck down the line, as a coach calls it, and the duck's job is
+    to turn when it is told to, on its feet."""
+
+    x_m: tuple[float, ...]
+    y_m: tuple[float, ...]
+    width_m: float
+    # How a gate looks, never how it is judged. "panel": two poles and a banner across the window.
+    # "pole": slalom's single turning pole, thin and about the rider's height, standing at the
+    # window's inner edge (the side nearer the centre line), so a duck that makes the gate turns
+    # around the pole, tight: inside width_m of it.
+    # "gs" ("it needs to go on the outside ... so it's going around them"): giant slalom's turning
+    # panel, two poles and a banner standing INSIDE the turn, its outer pole at the window's inner edge, so the duck
+    # rides around the panel on the outside, red and blue in turn. "panel" drew the banner across the window, which
+    # read as riding under the flag. Judged the same way as every style: the trunk inside the window.
+    style: str = "panel"
+
+    def pole_y(self, k: int) -> float:
+        """Where gate k's turning pole stands across the lane: the window's inner edge."""
+        y = self.y_m[k]
+        return y - (1.0 if y > 0 else -1.0) * self.width_m / 2
+
+    def to_dict(self) -> dict:
+        return {"x_m": list(self.x_m), "y_m": list(self.y_m), "width_m": self.width_m,
+                "rule": "dnf", "style": self.style,
+                "pole_y": [self.pole_y(k) for k in range(len(self.x_m))]}
 
 
 @dataclass(frozen=True)
@@ -266,6 +331,24 @@ class ClipCamera:
 
 
 @dataclass(frozen=True)
+class ClipIntro:
+    """a longer opening for a clip. The title card shows for
+    `title_s` with its own `title` and `line`, and the camera's opening travel (a downhill course's
+    helicopter in over its mountain) runs `travel_s` of the `seconds` before the gun. Presentation only.
+    """
+
+    seconds: float
+    travel_s: float
+    title_s: float
+    title: str
+    line: str
+
+    def to_dict(self) -> dict:
+        return {"seconds": self.seconds, "travel_s": self.travel_s, "title_s": self.title_s,
+                "title": self.title, "line": self.line}
+
+
+@dataclass(frozen=True)
 class ClipConfig:
     """How this event's clip is framed and scored. Every field has a default,
     so an event with no [clip] section renders as the sprint does.
@@ -274,10 +357,14 @@ class ClipConfig:
     tape_max_s: float = 12.0
     sounds: tuple[str, ...] = DEFAULT_SOUNDS
     camera: ClipCamera = ClipCamera()
+    intro: ClipIntro | None = None
 
     def to_dict(self) -> dict:
-        return {"tape_max_s": self.tape_max_s, "sounds": list(self.sounds),
-                "camera": self.camera.to_dict()}
+        out = {"tape_max_s": self.tape_max_s, "sounds": list(self.sounds),
+               "camera": self.camera.to_dict()}
+        if self.intro is not None:
+            out["intro"] = self.intro.to_dict()
+        return out
 
 
 @dataclass(frozen=True)
@@ -321,6 +408,10 @@ class Manifest:
     bout: BoutRules | None = None
     # Only a versus event has one.
     cup: CupRules | None = None
+    # Only a snowboard rig has one (arena.snowboard.Board).
+    board: object | None = None
+    # None unless the lane is a slalom.
+    gates: Gates | None = None
 
     def command_at(self, vx: float) -> tuple[float, ...]:
         """This event's command, with the forward speed replaced.
@@ -399,7 +490,7 @@ def _camera(raw: dict | None, where: str) -> ClipCamera:
 def _clip(raw: dict | None, where: str) -> ClipConfig:
     if raw is None:
         return ClipConfig()
-    _refuse_unknown(raw, {"tape_max_s", "sounds", "camera"}, where)
+    _refuse_unknown(raw, {"tape_max_s", "sounds", "camera", "intro"}, where)
     tape = float(raw.get("tape_max_s", 12.0))
     if tape <= 0:
         raise ManifestError(f"{where}: tape_max_s must be positive")
@@ -407,7 +498,26 @@ def _clip(raw: dict | None, where: str) -> ClipConfig:
     for name in sounds:
         if name not in SOUND_SOURCES:
             raise ManifestError(f"{where}: unknown sound source {name!r}, expected among {SOUND_SOURCES}")
-    return ClipConfig(tape_max_s=tape, sounds=sounds, camera=_camera(raw.get("camera"), f"{where}.camera"))
+    return ClipConfig(tape_max_s=tape, sounds=sounds, camera=_camera(raw.get("camera"), f"{where}.camera"),
+                      intro=_clip_intro(raw.get("intro"), f"{where}.intro"))
+
+
+def _clip_intro(raw: dict | None, where: str) -> ClipIntro | None:
+    if raw is None:
+        return None
+    _refuse_unknown(raw, {"seconds", "travel_s", "title_s", "title", "line"}, where)
+    seconds = _require(raw, "seconds", where)
+    travel = raw.get("travel_s", seconds)
+    title_s = raw.get("title_s", seconds)
+    for name, value in (("seconds", seconds), ("travel_s", travel), ("title_s", title_s)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ManifestError(f"{where}: {name} must be a positive number of seconds, got {value!r}")
+    if travel > seconds or title_s > seconds:
+        raise ManifestError(f"{where}: travel_s and title_s fit inside seconds ({seconds})")
+    title, line = _require(raw, "title", where), raw.get("line", "")
+    if not isinstance(title, str) or not title or not isinstance(line, str):
+        raise ManifestError(f"{where}: title is words, and so is line")
+    return ClipIntro(seconds=float(seconds), travel_s=float(travel), title_s=float(title_s), title=title, line=line)
 
 
 def _stage(raw: dict) -> Stage:
@@ -470,7 +580,8 @@ def _steering(raw: dict, path: Path, command: tuple[float, ...]) -> Steering:
     where = f"{path}: [steering]"
     if not isinstance(raw, dict):
         raise ManifestError(f"{where} must be a table")
-    _refuse_unknown(raw, {"lookahead_m", "gain", "max_yaw_rate"}, "[steering]")
+    _refuse_unknown(raw, {"lookahead_m", "gain", "max_yaw_rate", "line_lead_m", "line_inside_m", "tilt_command", "lean_clip", "steer_aware"},
+                    "[steering]")
     values = {}
     for key in ("lookahead_m", "gain", "max_yaw_rate"):
         value = _require(raw, key, "[steering]")
@@ -480,7 +591,56 @@ def _steering(raw: dict, path: Path, command: tuple[float, ...]) -> Steering:
     # The hold owns the yaw rate: a declared one would be overwritten on every step it walks.
     if command[2] != 0.0:
         raise ManifestError(f"{where} sets the yaw rate, so [command] vel's third value must be 0")
+    for key in ("line_lead_m", "line_inside_m"):
+        if key in raw:
+            value = raw[key]
+            if not _number(value) or value < 0:
+                raise ManifestError(f"{where} {key} must be a number >= 0, got {value!r}")
+            values[key] = float(value)
+    if "tilt_command" in raw:
+        if not isinstance(raw["tilt_command"], bool):
+            raise ManifestError(f"{where} tilt_command must be true or false")
+        if raw["tilt_command"] and "line_lead_m" not in values:
+            raise ManifestError(f"{where} tilt_command needs line_lead_m (the drawn line)")
+        values["tilt_command"] = raw["tilt_command"]
+    if "lean_clip" in raw:
+        value = raw["lean_clip"]
+        if not _number(value) or not 1.0 <= value <= 3.0:
+            raise ManifestError(f"{where} lean_clip must be a number from 1 to 3, got {value!r}")
+        if not values.get("tilt_command"):
+            raise ManifestError(f"{where} lean_clip needs tilt_command = true")
+        values["lean_clip"] = float(value)
+    if "steer_aware" in raw:
+        if not isinstance(raw["steer_aware"], bool):
+            raise ManifestError(f"{where} steer_aware must be true or false")
+        if raw["steer_aware"] and not values.get("tilt_command"):
+            raise ManifestError(f"{where} steer_aware needs tilt_command = true")
+        values["steer_aware"] = raw["steer_aware"]
+    if "line_inside_m" in values and "line_lead_m" not in values:
+        raise ManifestError(f"{where} line_inside_m needs line_lead_m (the drawn line)")
     return Steering(**values)
+
+
+def _gates(raw: dict, path: Path, course, time_limit_s: float) -> Gates:
+    where = f"{path}: [gates]"
+    _refuse_unknown(raw, {"x_m", "y_m", "width_m", "style"}, "[gates]")
+    if course.kind != "lane":
+        raise ManifestError(f"{where} go on a lane")
+    xs = tuple(float(v) for v in _require(raw, "x_m", "[gates]"))
+    ys = tuple(float(v) for v in _require(raw, "y_m", "[gates]"))
+    width = float(_require(raw, "width_m", "[gates]"))
+    if not xs or len(xs) != len(ys):
+        raise ManifestError(f"{where} x_m and y_m must be as long as each other, and not empty")
+    if any(b <= a for a, b in zip(xs, xs[1:])) or xs[0] <= 0 or xs[-1] >= course.length_m:
+        raise ManifestError(f"{where} x_m must rise strictly, inside the lane (0, {course.length_m})")
+    if width <= 0 or any(abs(y) + width / 2 > course.width_m / 2 for y in ys):
+        raise ManifestError(f"{where} every window must fit inside the lane's {course.width_m} m")
+    style = str(raw.get("style", "panel"))
+    if style not in ("panel", "pole", "gs"):
+        raise ManifestError(f"{where} style must be 'panel', 'pole' or 'gs', got {style!r}")
+    if style in ("pole", "gs") and any(abs(y) < width / 2 for y in ys):
+        raise ManifestError(f"{where} a turning pole stands at its window's inner edge: no window may span the centre line")
+    return Gates(xs, ys, width, style)
 
 
 def _tug(raw: dict) -> Tug:
@@ -562,6 +722,24 @@ def _sweep(raw: dict, path: Path) -> Sweep:
     if sweep.finalists < 1:
         raise ManifestError(f"{path}: [sweep] finalists must be at least 1")
     return sweep
+
+
+def _board(raw: dict, path: Path, rig: str, kind: str):
+    """A snowboard's [board], or None; the board is the rig's own, and a lane's."""
+    if rig != "snowboard" and "board" in raw:
+        raise ManifestError(f"{path}: [board] goes with rig 'snowboard'")
+    if rig != "snowboard":
+        return None
+    if kind != "lane":
+        raise ManifestError(f"{path}: a snowboard rides a lane")
+    from .snowboard import load_board
+
+    try:
+        from .snowboard import Board
+
+        return load_board(raw.get("board", {})) or Board()
+    except (TypeError, ValueError) as exc:
+        raise ManifestError(f"{path}: {exc}") from None
 
 
 def load_manifest(path: Path) -> Manifest:
@@ -700,6 +878,7 @@ def load_manifest(path: Path) -> Manifest:
             settle_s=float(_require(start_raw, "settle_s", "[start]")),
             joint_rad=float(_require(perturb, "joint_rad", "[start.perturbation]")),
             yaw_deg=float(_require(perturb, "yaw_deg", "[start.perturbation]")),
+            heading_deg=float(start_raw.get("heading_deg", 0.0)),
         ),
         termination=Termination(
             fall_gravity_z=float(_require(term_raw, "fall_gravity_z", "[termination]")),
@@ -714,6 +893,8 @@ def load_manifest(path: Path) -> Manifest:
         rating=rating,
         bout=bout,
         cup=_cup(raw["cup"], path) if "cup" in raw else None,
+        board=_board(raw, path, rig, kind),
+        gates=_gates(raw["gates"], path, course, time_limit_s) if "gates" in raw else None,
     )
 
 

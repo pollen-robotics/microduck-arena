@@ -35,6 +35,14 @@ from ..trace import decode, decode_caught, decode_settle, decode_string
 router = APIRouter(prefix="/api")
 
 
+def _drawn_board(manifest):
+    if manifest.rig != "snowboard":
+        return None
+    from ..snowboard import drawn_board
+
+    return drawn_board(manifest.board)
+
+
 def _boxes(boxes) -> list[dict]:
     return [{"name": name, "pos": list(pos), "half": list(half)} for name, pos, half in boxes]
 
@@ -92,6 +100,10 @@ def event_summary(manifest: Manifest) -> dict:
             # Every seed's timetable, so the page draws the giant in step with
             # any replay and never draws a random number itself.
             "lights": served(manifest) if manifest.lights else None,
+            # a slalom's gates, and a snowboard's deck where it hangs off ankle_left, so the
+            # page draws the poles and the board from the engine's own numbers.
+            "gates": manifest.gates.to_dict() if manifest.gates else None,
+            "board": _drawn_board(manifest),
         }
     elif manifest.course.kind == "stage":
         # The stage's floor and its cap, so the server's placement rules, the workshop's plan and

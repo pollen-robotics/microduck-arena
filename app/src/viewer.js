@@ -11,6 +11,8 @@
 import {
   ACESFilmicToneMapping,
   Box3,
+  Group,
+  MeshStandardMaterial,
   HemisphereLight,
   Color,
   DirectionalLight,
@@ -38,6 +40,7 @@ import { createHeistSound, heistCues } from "./heist-sound.js";
 import { loadCalls } from "./live/voice.js";
 import { isMuted } from "./sound.js";
 import { buildCourse, buildMarker, laneOffsetZ, laneSpacing } from "./course.js";
+import { attachBoard, createSnowfall, createSpray } from "./snowboard.js";
 import { attachStadium } from "./stadium.js";
 import { isStage, isTug } from "./format.js";
 import { buildJudges } from "./judges.js";
@@ -49,6 +52,7 @@ import { loadGymBranding } from "./gym-branding.js";
 import { stadiumDirection } from "./clip/direction.js";
 import { buildGym } from "./gym.js";
 import { buildRollerHall } from "./roller-hall.js";
+import { buildHalcyon } from "./halcyon.js";
 import { nameplate } from "./plate.js";
 import { Player, applyFrame, frameAt, frameCount, CTRL_DT } from "./replay.js";
 import { readBrightness, writeBrightness } from "./brightness.js";
@@ -391,7 +395,8 @@ export async function createViewer(
     // Halloween's costumes and props are the pages' alone: a clip never wears them.
     HALLOWEEN && !manual ? loadGlb("halloween.glb") : null,
   ]);
-  const rigs = { legs, rollers };
+  // a snowboarder is the legs duck with a board hung off its left ankle (snowboard.js).
+  const rigs = { legs, rollers, snowboard: legs };
 
   // Under SwiftShader MSAA cost 2.7× per frame (401 → 151 ms at 1080p), and a
   // clip is encoded by x264 anyway, which softens edges; the interactive pages keep it.
@@ -497,6 +502,8 @@ export async function createViewer(
   let audience = null;
   // Halloween's props round whichever venue is up, posed in draw.
   let haunt = null;
+  // falling snow over a downhill course (snowboard.js), drawn only.
+  let snowfall = null;
   let sideOffset = 1.15;
   let slopeDeg = 0;
   // Where the chase looks along the track with nobody on it, and where its finish line is.
@@ -531,7 +538,10 @@ export async function createViewer(
     giant = null;
     gym?.dispose();
     gym = null;
+    snowfall?.dispose();
+    snowfall = null;
     for (const lane of lanes) {
+      lane.spray?.dispose();
       scene.remove(lane.rig.placer);
       lane.marker?.removeFromParent();
       lane.plate?.dispose();
@@ -606,7 +616,21 @@ export async function createViewer(
       // A sock heist's camera stands behind its ducks and above them: its bats keep to the sky.
       if (wardrobe) haunt = hauntTrack(wardrobe, courseLength, height, event.lights ? 1.45 : 0.75);
       const roller = event.id === "roller-sprint-2m";
-      if (event.lights) {
+      // a downhill lane runs out of the hall through its floor, so it rides outdoors under the
+      // sky on snow: no hall, no stands, no jury (nothing to stand them on).
+      const downhill = slopeDeg < 0;
+      if (downhill) {
+        // Stand-ins with the hall's and the jury's hooks, empty: the shadow frame and the per-frame
+        // calls (pose, dispose) find them, and nothing is drawn.
+        // the stand-in is Halcyon Peak, the resort's mountain round the run (halcyon.js).
+        gym = buildHalcyon(scene, camera, { length: courseLength, span: Math.max(1, laneCount) * spacing, slopeDeg });
+        judges = { group: new Group(), dispose() {}, pose() {} };
+        ground.material.dispose();
+        ground.material = new MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.9, metalness: 0 });
+        snowfall = createSnowfall(scene, {
+          length: courseLength, width: Math.max(3, laneCount * spacing + 2), height: 2.5, slopeDeg,
+        });
+      } else if (event.lights) {
         // A sock heist races in its playground, each side at the edge of the lanes drawn: no stands.
         gym = buildPlayground(heistVenue.playground, spectators, height / 2);
       } else if (roller) {
@@ -627,7 +651,7 @@ export async function createViewer(
         timetable = timetableOf(event, heistSeed);
         turnS = event.lights.turn_s;
         heistLead = Math.max(0, ...entries.map((entry) => entry.lead ?? 0)) * CTRL_DT;
-      } else {
+      } else if (!downhill) {
         judges = buildJudges(reachy, courseLength, Math.max(1, laneCount) * spacing / 2, gym.sponsorMaps, roller ? 3 : 4);
         scene.add(judges.group);
       }
@@ -676,6 +700,8 @@ export async function createViewer(
       // explicit `opacity` overrides what the tier would give it.
       const opacity = entry.opacity ?? (tier === "ghost" ? GHOST_OPACITY : 1);
       attachMeshes(rig, kinematics, geometries, { livery: entry.livery ?? "classic", opacity });
+      const boardMesh = (entry.rig ?? rigName) === "snowboard" && event?.board ? attachBoard(rig, event.board) : null;
+      const spray = boardMesh ? createSpray(scene, boardMesh) : null;
       if (wardrobe) dress(rig, wardrobe, entry.livery ?? "classic", opacity);
       // The same spacing buildCourse used: the ducks must stand between their
       // own walls, not between someone else's.
@@ -716,7 +742,7 @@ export async function createViewer(
           outPlate.sprite.visible = false;
         }
       }
-      return { ...entry, rig, marker, plate, outPlate, out, tier, gazeTarget: new Vector3(), mouth, jaw };
+      return { ...entry, rig, marker, plate, outPlate, out, tier, gazeTarget: new Vector3(), mouth, jaw, spray };
     });
     if (giant) {
       const crossed = firstAcross(lanes, courseLength);
@@ -776,10 +802,12 @@ export async function createViewer(
   let lag = 0;
 
   function draw(travel = 1, seconds = player.time, mood = time => crowdDirection(player.time + time - seconds)) {
+    snowfall?.update(seconds);
     const indices = player.frameIndices();
     const frames = lanes.map((lane, i) => frameAt(lane.trace, indices[i]));
     lanes.forEach((lane, i) => {
       applyFrame(lane.rig, frames[i]);
+      lane.spray?.update(seconds);
       if (lane.jaw) lane.jaw.rotation.y = lane.mouth[indices[i]] * MOUTH_TRAVEL;
       // Follow both feet, including sideways drift and the lane offset.
       if (lane.marker) {
@@ -831,7 +859,9 @@ export async function createViewer(
       const across = pack ? pack.across : spec?.track && lanes.length ? chaseAcross(lanes, player.time) : 0;
       const pose = dragPose(stage
         ? broadcast(manual ? seconds : player.time, player.time, camera.aspect, camera.fov)
-        : inRoom(travelPose(chasePose(chased, rise, span, across, pack?.fit), travel), gym?.room),
+        : gym?.flight
+          ? gym.flight(chasePose(chased, rise, span, across, pack?.fit), travel)
+          : inRoom(travelPose(chasePose(chased, rise, span, across, pack?.fit), travel), gym?.room),
       SWEEP_TURN * sweepAt((performance.now() - swept) / 1000));
       camera.position.set(...pose.position);
       _target.set(...pose.target);

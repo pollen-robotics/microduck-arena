@@ -1,0 +1,96 @@
+# Micro Duck Snowboard: blue square (intermediate).
+# A duck rides a snowboard down a 6 degree, 6.5 m lane through four giant slalom gates, steered by the lane's heading hold
+# (it aims at a drawn racing line, one apex ahead of each gate). Each gate is a turning panel, two poles and a banner standing
+# INSIDE the turn; the duck must cross the gate's line outside the turning pole, in its window, or the seed is a DNF
+# (a missed gate counts like a fall, finish line or not). The policy is told the board's tilt (tilt_command), as the
+# Sock Heist's policy is told its lights. Rig, board physics and the judge live in arena/snowboard.py and arena/runner.py.
+id           = "snowboard-slalom-blue"
+order        = 61
+title        = "■ Snowboard slalom, blue square: four giant slalom gates down Halcyon Peak, 6°"
+category     = "race"
+kind         = "perpetual"
+rig          = "snowboard"
+time_limit_s = 20.0             # what a fall, a timeout or a missed gate (DNF) scores
+metric       = "mean_finish_time"
+seeds        = [1, 2, 3, 4, 5]
+
+[course]
+kind          = "lane"
+length_m      = 6.5
+width_m       = 0.8
+wall_height_m = 0.15
+slope_deg     = -6.0         # downhill: progress runs down the fall line
+
+[board]
+kind = "wheels"              # hidden trucks; "edges" and "flat" are the alternatives
+steer_per_roll = 3.5         # quicker trucks: 2.0 finished 0/5 of the seeds, 3.5 finished 5/5
+
+[command]
+vel  = [1.0, 0.0, 0.0]       # a speed down the hill to hold (the policy's to use or not); the hold writes the yaw rate
+head = [0.0, 0.0, 0.0, 0.0]
+body = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+[start]
+keyframe    = "STAND"
+settle_s    = 0.5
+heading_deg = -90.0          # sideways, left foot downhill: a regular stance
+
+[start.perturbation]
+joint_rad = 0.01
+yaw_deg   = 2.0
+
+[termination]
+fall_gravity_z = -0.5
+fall_hold_s    = 0.3
+
+[sweep]                      # the descent speed asked for, from 0: a duck that rides rather than walks can be asked to stand still on the board
+lo        = 0.0
+hi        = 3.0
+step      = 0.25
+finalists = 3
+
+[steering]
+# The hold aims 0.6 m ahead at gain 3 and up to 1.5 rad/s, the pace this board can follow. The Sock Heist's
+# 0.5 m, 2 and 1 rad/s cannot ask for the turns this line needs; the 0.3 m, 6 and 4 rad/s of the earlier
+# quick hold asked for turns no trained duck had met.
+lookahead_m  = 0.6
+gain         = 3.0
+line_lead_m   = 0.25        # the drawn line: its apex 25 cm before each gate (turn high)
+line_inside_m = 0.045       # the line crosses a gate 4.5 cm inside its centre, a gentle curve (kappa 0.53 /m)
+tilt_command  = true        # the hold writes phi* and theta* into body slots 0-1 (arena.runner.tilt_targets)
+lean_clip     = 2.0         # the lean target may reach 14 degrees (units of 7)
+steer_aware   = true        # the roll target, curvature limit and yaw cap use this board's steer ratio
+max_yaw_rate = 1.5
+
+# The slalom line (arena.manifest.Gates): four giant slalom gates, red and blue in turn, offset either side of
+# the fall line so the duck must turn for every one, 1.5 m apart. A gate is a turning panel: two poles and a
+# banner standing inside the turn, the outer pole at the window's inner edge (6 cm out). The duck's trunk must
+# cross the gate's line in the window (6 to 24 cm out) and so rides around the panel on the outside; riding
+# straight down the middle misses every gate. Real slalom disqualifies a skier who misses a gate and does not
+# climb back, so a missed gate is a DNF here, like a fall.
+[gates]
+x_m       = [1.0, 2.5, 4.0, 5.5]
+y_m       = [0.15, -0.15, 0.15, -0.15]
+width_m   = 0.18               # a window 18 cm wide, centred 15 cm out: the turning pole stands 6 cm out, clear of the board
+style     = "gs"               # giant slalom turning panels
+
+# The clip: a chase from behind and above, a little to the side, far enough back to see the gates.
+[clip]
+tape_max_s = 8.0
+
+# The opening: the title over the mountain, then a helicopter flight in onto the start, settling half a second before the gun.
+[clip.intro]
+seconds  = 7.0
+travel_s = 6.5
+title_s  = 2.6
+title    = "Micro Duck Snowboard"
+line     = "Halcyon Peak · Long Meadow · giant slalom"
+
+[clip.camera]
+# Low and flat, straight behind, so the horizon and the valley show over the run and the course reads as falling away.
+kind          = "chase"
+back          = 1.6
+height        = 0.55
+side          = 0.0
+target_height = 0.12
+track         = false

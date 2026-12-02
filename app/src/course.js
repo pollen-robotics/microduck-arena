@@ -19,6 +19,7 @@ import {
   RingGeometry,
 } from "three";
 import { PALETTE, flat } from "./palette.js";
+import { buildGates } from "./snowboard.js";
 
 // Fallback only. The real spacing is the course's own width, below.
 export const LANE_SPACING = 0.45;
@@ -65,7 +66,7 @@ export function laneOffsetZ(i, n, spacing = LANE_SPACING) {
  * physics has them, but on screen they hide the robot, and the start and finish
  * lines are what actually make a race readable.
  */
-export function buildCourse({ length_m, width_m = 0.8, slope_deg = 0, walls = [] }, lanes = 1, stripes = []) {
+export function buildCourse({ length_m, width_m = 0.8, slope_deg = 0, walls = [], gates = null }, lanes = 1, stripes = []) {
   const course = new Group();
   course.name = "course";
   // Climbing toward +x is a positive rotation about z: it lifts +x into +y.
@@ -138,6 +139,9 @@ export function buildCourse({ length_m, width_m = 0.8, slope_deg = 0, walls = []
     stripe.name = `lane-stripe-${i}`;
     course.add(stripe);
   }
+
+  // a slalom's gates, on the course so they tilt down the slope with it.
+  if (gates) course.add(buildGates(gates, Array.from({ length: lanes }, (_, i) => laneOffsetZ(i, lanes, spacing))));
 
   return course;
 }

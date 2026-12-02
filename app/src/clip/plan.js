@@ -23,9 +23,10 @@ export const STRIDE = Math.round(1 / FPS / CTRL_DT);
  * timeout — is cut there and stamped anyway: the verdict is the record's, not
  * the tape's.
  */
-export function clipPlan(frames, tapeMaxS, settle) {
+export function clipPlan(frames, tapeMaxS, settle, opening = null) {
   const steps = settle + Math.max(1, Math.min(frames, Math.round(tapeMaxS / CTRL_DT)));
-  const intro = FPS * INTRO_S;
+  // an event's [clip.intro] lengthens the opening (a downhill course's helicopter in).
+  const intro = Math.round(FPS * (opening?.seconds ?? INTRO_S));
   const tape = Math.ceil(steps / STRIDE);
   const outro = Math.round(FPS * OUTRO_S);
   const total = intro + tape + outro;
@@ -35,7 +36,8 @@ export function clipPlan(frames, tapeMaxS, settle) {
     settle,
     steps,
     intro,
-    travel: FPS * TRAVEL_S,
+    travel: Math.round(FPS * (opening?.travel_s ?? TRAVEL_S)),
+    title: Math.round(FPS * (opening?.title_s ?? opening?.seconds ?? INTRO_S)),
     tape,
     outro,
     frames: total,

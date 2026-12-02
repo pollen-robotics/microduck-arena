@@ -79,6 +79,14 @@ describe("a round card", () => {
     expect(card.querySelector(".round-card__art img").getAttribute("src")).toBe("/cards/sock-heist-6m.webp");
   });
 
+  it("deals a downhill snowboard slalom with its slope and its board", () => {
+    const card = roundCard({ ...SPRINT, id: "snowboard-slalom-green", title: "x", length_m: 6.5, slope_deg: -4.5, rig: "snowboard" }, [], { number: 7 });
+    expect(card.querySelector(".round-card__title").textContent).toBe("Snowboard Slalom ●");
+    expect(card.querySelector(".round-card__cta").textContent).toBe("Drop in!");
+    expect(cells(card)).toEqual(["6.5 m", "4.5° down", "Board"]);
+    expect(card.querySelector(".round-card__art img").getAttribute("src")).toBe("/cards/snowboard-slalom-green.webp");
+  });
+
   it("still deals an event it has no look for, in paper with a plain button", () => {
     const card = roundCard({ ...SPRINT, id: "new-round" }, [], { number: 5 });
     expect(card.style.getPropertyValue("--c")).toBe("var(--paper)");

@@ -42,6 +42,8 @@ def _print_sweep(result) -> None:
 
     for seed_result in result.per_seed:
         timing = f"{seed_result.time_s:.2f}s" if seed_result.time_s is not None else "—"
+        if seed_result.missed_gate is not None:
+            timing = f"DNF – missed gate {seed_result.missed_gate}  ({seed_result.gates_missed} missed)"
         print(f"seed {seed_result.seed}: {seed_result.status:<8} {timing}")
     print(f"\nscore {result.score:.3f}s · {result.seeds_finished}/"
           f"{len(result.per_seed)} finished · replay from seed {result.trace_seed}")
