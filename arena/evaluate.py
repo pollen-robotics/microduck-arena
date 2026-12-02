@@ -56,6 +56,10 @@ class SeedResult:
     time_s: float | None
     # The centimetres a bout won (a pit counts its bonus); only a tug's seeds carry one.
     score_cm: float | None = None
+    # The gates a slalom seed missed, and the first of them (1-based): any miss makes it a DNF.
+    # None off a slalom.
+    gates_missed: int | None = None
+    missed_gate: int | None = None
 
 
 def seed_row(result: SeedResult) -> dict:
@@ -64,6 +68,10 @@ def seed_row(result: SeedResult) -> dict:
     row = {"seed": result.seed, "status": result.status, "time_s": result.time_s}
     if result.score_cm is not None:
         row["score_cm"] = result.score_cm
+    if result.gates_missed is not None:
+        row["gates_missed"] = result.gates_missed
+    if result.missed_gate is not None:
+        row["missed_gate"] = result.missed_gate
     return row
 
 
@@ -205,7 +213,8 @@ def evaluate_at(manifest: Manifest, policy, command_vx: float) -> Evaluation:
         for seed in manifest.seeds
     ]
     per_seed = tuple(
-        SeedResult(seed=o.seed, status=o.status, time_s=o.time_s) for o in outcomes
+        SeedResult(seed=o.seed, status=o.status, time_s=o.time_s, gates_missed=o.gates_missed,
+                   missed_gate=o.missed_gate) for o in outcomes
     )
     trace_seed = pick_trace_seed(per_seed)
     first = outcomes[0]
@@ -275,7 +284,8 @@ def evaluate(manifest: Manifest, policy, cast: tuple[Performer, ...] | None = No
                     manifest, policy, seed, model=model, command=manifest.command_at(vx)
                 )
         per_seed = tuple(
-            SeedResult(seed=s, status=outcomes[(vx, s)].status, time_s=outcomes[(vx, s)].time_s)
+            SeedResult(seed=s, status=outcomes[(vx, s)].status, time_s=outcomes[(vx, s)].time_s,
+                       gates_missed=outcomes[(vx, s)].gates_missed, missed_gate=outcomes[(vx, s)].missed_gate)
             for s in manifest.seeds
         )
         score = metric(per_seed, manifest.time_limit_s)

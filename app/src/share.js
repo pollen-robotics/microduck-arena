@@ -47,7 +47,10 @@ export function postText(run, { origin, network }) {
     const fell = run.per_seed.some((s) => s.status === "fall");
     // Sock Heist ends a duck caught moving while the giant looks: standing, so no fall, and early, so no clock.
     const caught = run.per_seed.some((s) => s.status === "caught");
-    const why = fell ? "it ate the floor" : caught ? "it got caught moving while the giant looked" : "it ran out of time";
+    // A slalom: a missed gate is a DNF, finish line or not.
+    const missed = run.per_seed.some((s) => s.status === "missed");
+    const why = fell ? "it ate the floor" : caught ? "it got caught moving while the giant looked"
+      : missed ? "it missed a gate" : "it ran out of time";
     result = `On ${run.event.title} it finished 0/${total} seeds on its feet — ${why}.`;
   } else {
     result = `On ${run.event.title} it finished ${run.seeds_finished}/${total} seeds in ${run.score.toFixed(3)} s${place}${points}.`;

@@ -36,6 +36,7 @@ export const MESH_DIR = `${MODEL_DIR}/meshes`;
 export const RIG_KINEMATICS = {
   legs: `${MODEL_DIR}/kinematics.json`,
   rollers: `${MODEL_DIR}/kinematics_rollers.json`,
+  snowboard: `${MODEL_DIR}/kinematics.json`, // the legs duck; the board is drawn by snowboard.js
 };
 
 // Must match arena.constants.JOINT_NAMES, and therefore trace columns 7..21.
@@ -66,7 +67,7 @@ export const STAND = [
 export const TRUNK_HEIGHT = 0.12;
 
 /** MJCF (w,x,y,z) -> three.js (x,y,z,w). */
-function setMjcfQuat(target, q) {
+export function setMjcfQuat(target, q) {
   target.set(q[1], q[2], q[3], q[0]);
 }
 

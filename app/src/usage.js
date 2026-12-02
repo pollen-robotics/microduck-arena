@@ -4,16 +4,23 @@
 
 const KEY = "arena.visitor";
 
+// crypto.randomUUID exists only in a secure context (https, or localhost): a phone opening the
+// A copy served over plain http has none, and the page must not fail for an id.
+const uuid = () =>
+  typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
 function visitorId() {
   try {
     const kept = localStorage.getItem(KEY);
     if (kept) return kept;
-    const made = crypto.randomUUID();
+    const made = uuid();
     localStorage.setItem(KEY, made);
     return made;
   } catch {
     // Private windows and blocked site data: counted as a new visitor each visit.
-    return crypto.randomUUID();
+    return uuid();
   }
 }
 
@@ -23,7 +30,7 @@ function beacon(hit) {
 }
 
 export function trackUsage(send = beacon) {
-  const ids = { visitor: visitorId(), visit: crypto.randomUUID() };
+  const ids = { visitor: visitorId(), visit: uuid() };
   const hit = (kind, fields) =>
     send({ ...ids, kind, page: (location.hash.replace(/^#/, "") || "/").slice(0, 200), ...fields });
 

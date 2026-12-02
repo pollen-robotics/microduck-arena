@@ -193,7 +193,8 @@ class RunRecord:
             score=raw["score"],
             seeds_finished=raw["seeds_finished"],
             per_seed=tuple(
-                SeedResult(seed=r["seed"], status=r["status"], time_s=r["time_s"], score_cm=r.get("score_cm"))
+                SeedResult(seed=r["seed"], status=r["status"], time_s=r["time_s"], score_cm=r.get("score_cm"),
+                           gates_missed=r.get("gates_missed"), missed_gate=r.get("missed_gate"))
                 for r in raw["per_seed"]
             ),
             trace_seed=raw["trace_seed"],

@@ -28,6 +28,8 @@ const CARDS = {
   "hill-climb-1m5": { accent: "var(--cyan)", cta: "Climb!" },
   "tug-of-war": { accent: "var(--lime)", cta: "Pull!" },
   "sock-heist-6m": { accent: "var(--magenta)", cta: "Sneak in!", title: "Sock Heist" },
+  "snowboard-slalom-green": { accent: "var(--lime)", cta: "Drop in!", title: "Snowboard Slalom ●" },
+  "snowboard-slalom-blue": { accent: "var(--cyan)", cta: "Send it!", title: "Snowboard Slalom ■" },
 };
 const PLAIN = { accent: "var(--paper)", cta: "Go!" };
 
@@ -54,14 +56,15 @@ function stats(event, rows) {
     box.append(cell);
     return box;
   }
-  const rig = event.rig === "rollers" ? stat("roller_skating", "Rollers") : stat("directions_walk", "Legs");
+  const rig = event.rig === "rollers" ? stat("roller_skating", "Rollers")
+    : event.rig === "snowboard" ? stat("snowboarding", "Board") : stat("directions_walk", "Legs");
   if (isTug(event)) {
     box.append(stat("straighten", `${event.pit_m} m pit`), stat("sports_score", `${event.bout.time_limit_s} s bouts`), rig);
     return box;
   }
   box.append(
     stat("straighten", `${event.length_m} m`),
-    event.slope_deg ? stat("signal_cellular_0_bar", `${event.slope_deg}°`) : stat("texture", "Flat"),
+    event.slope_deg ? stat("signal_cellular_0_bar", event.slope_deg < 0 ? `${-event.slope_deg}° down` : `${event.slope_deg}°`) : stat("texture", "Flat"),
     rig,
   );
   return box;

@@ -35,6 +35,8 @@ SPAWN_HEIGHT_M = 0.12  # matches the trunk_base pos in the vendored MJCF
 RIG_XML = {
     "legs": ("legs", "robot_allcollisions.xml"),
     "rollers": ("rollers", "robot_allcollisions_rollers.xml"),
+    # The legs robot with a board under both feet, built by arena.snowboard .
+    "snowboard": ("legs", "robot_allcollisions.xml"),
 }
 
 WALL_THICKNESS_M = 0.05
@@ -263,7 +265,11 @@ def _inject_course(root: ET.Element, manifest: Manifest) -> None:
         _capsules(body, ring_posts(course), RING_POST_RADIUS_M)
         return
 
-    _sub(body, "geom", name="floor", type="plane", size="0 0 0.05", pos="0 0 0")
+    floor = _sub(body, "geom", name="floor", type="plane", size="0 0 0.05", pos="0 0 0")
+    if manifest.rig == "snowboard":
+        # Snow: the board's own geoms carry priority and their own friction; this is what the
+        # rest of the duck slides on when it falls.
+        floor.set("friction", f"{_board(manifest).snow_mu} 0.005 0.0001")
     if course.kind == "stage":
         return
 
@@ -281,7 +287,7 @@ def _inject_keyframe(root: ET.Element, manifest: Manifest) -> None:
     zeros.
     """
     slope = _slope_deg(manifest.course)
-    spawn = ramp_normal(slope) * SPAWN_HEIGHT_M
+    spawn = ramp_normal(slope) * (SPAWN_HEIGHT_M + _rise(manifest))
     free = f"{spawn[0]} {spawn[1]} {spawn[2]} 1 0 0 0"
 
     pose_by_name = dict(zip(JOINT_NAMES, DEFAULT_POSE))
@@ -315,8 +321,27 @@ def _robot(rig: str) -> tuple[ET.Element, dict[str, bytes]]:
     return root, {f: (robot_dir / "assets" / f).read_bytes() for f in files}
 
 
+def _board(manifest: Manifest):
+    from .snowboard import Board
+
+    return manifest.board or Board()
+
+
+def _rise(manifest: Manifest) -> float:
+    """How much higher than SPAWN_HEIGHT_M the trunk spawns: zero but on a snowboard."""
+    if manifest.rig != "snowboard":
+        return 0.0
+    from .snowboard import rise_m
+
+    return rise_m(_board(manifest))
+
+
 def build_course_xml(manifest: Manifest) -> tuple[str, dict[str, bytes]]:
     root, assets = _robot(manifest.rig)
+    if manifest.rig == "snowboard":
+        from .snowboard import attach
+
+        attach(root, _board(manifest), assets)
     _sub(root, "option", timestep=TIMESTEP)
     _inject_course(root, manifest)
     _inject_keyframe(root, manifest)

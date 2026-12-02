@@ -65,17 +65,15 @@ function letter(run) {
   stamp.classList.add(said.pass ? "stamp-pass" : "stamp-fail");
 }
 
-/** The words on a match's frame: the cup, who meets whom, the players on the tape beside the bug's
- * policies, and the winner on the stamp, centred, its player's handle under it. */
+/** The words on a match's frame: the cup, who meets whom, and the winner on the stamp, centred. */
 function matchLetter(match) {
   const words = matchWords(match);
   for (const id of ["top-title", "intro-title"]) $(id).textContent = words.title;
   for (const id of ["top-participant", "intro-line"]) $(id).textContent = words.line;
-  $("osd-rec").textContent = `REC · ${words.players}`;
+  $("osd-rec").textContent = `REC · ${words.line}`;
   $("osd-event").textContent = words.title.toUpperCase();
   const stamp = $("stamp");
-  stamp.replaceChildren(words.outro,
-    Object.assign(document.createElement("span"), { className: "stamp-by", textContent: words.by }));
+  stamp.textContent = words.outro;
   stamp.classList.add("stamp-pass");
   Object.assign(stamp.style, { left: "50%", top: "45%" });
 }
@@ -166,10 +164,16 @@ async function main() {
     run.event.lights ? Math.max(...traces.map(([t]) => frameCount(t))) : frameCount(traces[0][0]),
     config.tape_max_s,
     settle,
+    config.intro,
   );
   const score = clipScore({ run, plan, trace: replays[0], ducks, lanes: traces.map((t) => ({ trace: t[0], caught: t.caught })) });
   const crowdDirection = stadiumDirection(score.crowd ?? {});
   letter(run);
+  // an event's own opening card ("Micro Duck Snowboard" over Halcyon Peak).
+  if (config.intro) {
+    for (const id of ["top-title", "intro-title"]) $(id).textContent = config.intro.title;
+    $("intro-line").textContent = config.intro.line || credit(run);
+  }
 
   /** Frame `i` of the plan. Returns the trace step it drew. */
   function draw(i) {
@@ -180,7 +184,7 @@ async function main() {
     // the author's last step while the rivals race on.
     $("osd-clock").textContent = clock(Math.max(0, Math.min(step, plan.steps - 1) - plan.settle));
     document.documentElement.dataset.act = act;
-    $("intro").hidden = act !== "intro";
+    $("intro").hidden = act !== "intro" || i >= plan.title;
     $("stamp").hidden = act !== "outro";
     $("sheet").hidden = !(act === "outro" || layout === "vertical");
     if (act === "outro") {

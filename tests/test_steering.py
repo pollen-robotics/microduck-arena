@@ -44,7 +44,7 @@ def test_the_long_lane_holds_its_ducks_heading(heist):
 
 
 def test_no_other_event_holds_a_heading():
-    assert [m.id for m in all_events() if m.steering is not None] == [EVENT]
+    assert [m.id for m in all_events() if m.steering is not None] == sorted([EVENT, "snowboard-slalom-green", "snowboard-slalom-blue"])
 
 
 def test_steering_loads_and_serialises(tmp_path):
@@ -142,3 +142,31 @@ def test_a_held_duck_keeps_to_its_lane(heist, walker):
     assert np.abs(outcome.trace[:, 1]).max() < 0.25
     w, z = outcome.trace[-1, 3], outcome.trace[-1, 6]
     assert abs(np.degrees(2 * np.arctan2(z, w))) < 20
+
+
+def test_the_drawn_line_turns_before_each_gate_and_crosses_it_where_asked():
+    """The drawn line's apex sits line_lead_m before each gate, and it crosses each gate line_inside_m inside its centre."""
+    from arena.runner import racing_line_y
+    m = load_event("snowboard-slalom-green")
+    g, st = m.gates, m.steering
+    assert st.line_lead_m == 0.25 and st.line_inside_m == 0.045
+    for x, y in zip(g.x_m, g.y_m):
+        assert abs(racing_line_y(g, x, 0.25, 0.0) - y) < 1e-9
+        assert abs(racing_line_y(g, x, 0.25, 0.03) - (y - 0.03 * (1 if y > 0 else -1))) < 1e-9
+        apex = racing_line_y(g, x - 0.25, 0.25, 0.0)
+        assert abs(apex) > abs(y) and apex * y > 0  # already at its widest before the gate
+    assert racing_line_y(g, g.x_m[-1] + 1.0, 0.25, 0.0) == 0.0
+
+
+def test_the_tilt_command_rolls_heel_edge_down_into_a_heelside_turn():
+    """Pure pursuit toward a line point on one side asks a roll and a lean of opposite signs, both scaled into
+    [-1, 1]; the yaw cap is v x kappa_max."""
+    from arena.runner import KAPPA_MAX, tilt_targets
+    m = load_event("snowboard-slalom-green")
+    g, st = m.gates, m.steering
+    assert st.tilt_command and st.line_inside_m == 0.045
+    phi, theta, cap = tilt_targets(g, st, 1.6, 0.05, 0.0, 1.0)  # past gate 1, swinging to gate 2 (-y)
+    assert phi > 0 and theta < 0  # toeside: toe edge down, lean forward
+    phi, theta, cap = tilt_targets(g, st, 3.1, -0.05, 0.0, 1.0)  # past gate 2, swinging to gate 3 (+y)
+    assert phi < 0 and theta > 0 and -1.0 <= phi and theta <= 1.0
+    assert abs(cap - KAPPA_MAX) < 1e-9

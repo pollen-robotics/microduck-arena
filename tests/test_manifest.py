@@ -273,6 +273,8 @@ EXPECTED_CATEGORIES = {
     "roller-sprint-2m": "race",
     "hill-climb-1m5": "race",
     "sock-heist-6m": "race",
+    "snowboard-slalom-green": "race",
+    "snowboard-slalom-blue": "race",
     "got-a-talent": "showcase",
     "tug-of-war": "versus",
 }
@@ -307,6 +309,8 @@ def test_the_programme_has_a_declared_order_with_the_sprint_first():
         "hill-climb-1m5",
         "tug-of-war",
         "sock-heist-6m",
+        "snowboard-slalom-green",
+        "snowboard-slalom-blue",
     ]
 
 
@@ -618,3 +622,26 @@ def test_a_malformed_cup_is_refused(tmp_path, old, new, complaint):
 def test_the_image_carries_the_time_zones():
     dockerfile = (EVENTS_DIR.parents[1] / "Dockerfile").read_text()
     assert "tzdata" in dockerfile and "ZoneInfo('Europe/Paris')" in dockerfile
+
+
+# A clip's own opening, the snowboard's title and helicopter in.
+def test_a_clip_intro_sets_the_opening_and_is_left_out_when_absent(tmp_path):
+    clip = load_manifest(write_manifest(
+        tmp_path,
+        clip='[clip]\n[clip.intro]\nseconds=7.0\ntravel_s=6.5\ntitle_s=2.6\ntitle="Micro Duck Snowboard"\nline="Halcyon Peak"\n',
+    )).clip
+    assert clip.intro.to_dict() == {"seconds": 7.0, "travel_s": 6.5, "title_s": 2.6,
+                                    "title": "Micro Duck Snowboard", "line": "Halcyon Peak"}
+    assert clip.to_dict()["intro"]["title"] == "Micro Duck Snowboard"
+    assert "intro" not in load_event("sprint-2m").clip.to_dict()
+
+
+@pytest.mark.parametrize("intro, complaint", [
+    ('seconds=3.0\ntravel_s=4.0\ntitle="x"\n', "fit inside"),
+    ('seconds=0\ntitle="x"\n', "positive"),
+    ('seconds=3.0\ntitle=""\n', "title is words"),
+    ('seconds=3.0\ntitle="x"\nspeed=2\n', "speed"),
+])
+def test_a_malformed_clip_intro_is_rejected(tmp_path, intro, complaint):
+    with pytest.raises(ManifestError, match=complaint):
+        load_manifest(write_manifest(tmp_path, clip=f"[clip]\n[clip.intro]\n{intro}"))

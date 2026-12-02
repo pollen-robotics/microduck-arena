@@ -53,7 +53,14 @@ export function verdict(run) {
   const dnf = run.seeds_finished === 0;
   if (isStage(run.event)) return { label: "length", stamp: dnf ? "CUT SHORT" : "PERFORMED" };
   if (isTug(run.event)) return { label: "rating · cm", stamp: "RATED" };
-  return { label: "time", stamp: dnf ? "DNF" : `FINISHED ${run.seeds_finished}/${run.seeds_total}` };
+  return { label: "time", stamp: dnf ? dnfStamp(run) : `FINISHED ${run.seeds_finished}/${run.seeds_total}` };
+}
+
+/** a slalom DNF says which gate: the replayed seed's first missed gate, else any seed's. */
+function dnfStamp(run) {
+  const seeds = run.per_seed ?? [];
+  const missed = seeds.find((s) => s.seed === run.trace_seed && s.missed_gate) ?? seeds.find((s) => s.missed_gate);
+  return missed ? `DNF – missed gate ${missed.missed_gate}` : "DNF";
 }
 
 /**
@@ -74,6 +81,7 @@ export function seedText(seed) {
   if (seed.score_cm != null) {
     return `${seed.score_cm >= 0 ? "+" : ""}${seed.score_cm.toFixed(1)} cm · ${SIDES[entrySide(seed.seed)]} · ${BOUT_WORDS[seed.status]}`;
   }
+  if (seed.status === "missed" && seed.missed_gate) return `DNF – missed gate ${seed.missed_gate}`;
   return seed.time_s == null ? seed.status : `${seed.time_s.toFixed(3)}s`;
 }
 

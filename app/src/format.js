@@ -79,7 +79,7 @@ export function formatEventFacts(event) {
   }
   return [
     { label: "distance", value: `${event.length_m} m` },
-    { label: "surface", value: event.slope_deg ? `${event.slope_deg}° climb` : "flat" },
+    { label: "surface", value: event.slope_deg > 0 ? `${event.slope_deg}° climb` : event.slope_deg < 0 ? `${-event.slope_deg}° descent` : "flat" },
     { label: "rig", value: event.rig },
     {
       label: "speed sweep",
