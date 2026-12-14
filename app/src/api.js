@@ -89,6 +89,29 @@ export function getTrace(runId, seed) {
 
 export const getString = (runId) => points(`/api/runs/${runId}/string`);
 
+/** A room's things, every thing's pose a frame: the untimed settle's frames, then the timed ones, the
+ * timed frame each thing was put away on, -1 for one the seed did not end with put away, and every
+ * stretch a thing lay put away, [thing, from, to] in timed frames, -1 for a `to` at the end. */
+export async function getThings(runId) {
+  const response = await fetch(`/api/runs/${runId}/things`);
+  if (!response.ok) throw new Error(await detailFrom(response));
+  const all = new Float32Array(await response.arrayBuffer());
+  const things = Number(response.headers.get("X-Thing-Count"));
+  const settled = Number(response.headers.get("X-Settle-Frame-Count")) * things * 7;
+  const tidied = (response.headers.get("X-Tidied") ?? "").split(",").filter(Boolean).map(Number);
+  const away = (response.headers.get("X-Away") ?? "").split(",").filter(Boolean).map((span) => span.split(":").map(Number));
+  return { settle: all.slice(0, settled), trace: all.slice(settled), tidied, away };
+}
+
+/** A room's duck's mouth, how far open (rad) a frame: the untimed settle's frames, then the timed ones. */
+export async function getMouth(runId) {
+  const response = await fetch(`/api/runs/${runId}/mouth`);
+  if (!response.ok) throw new Error(await detailFrom(response));
+  const all = new Float32Array(await response.arrayBuffer());
+  const settled = Number(response.headers.get("X-Settle-Frame-Count"));
+  return { settle: all.slice(0, settled), trace: all.slice(settled) };
+}
+
 /** The untimed settle before a run's trace, from the reset pose, one per duck; empty for a run stored before settles were recorded. */
 export function getSettle(runId, seed) {
   return frames(seeded(`/api/runs/${runId}/settle`, seed));

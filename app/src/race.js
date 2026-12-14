@@ -6,6 +6,7 @@ import {
   getLeaderboard,
   getMe,
   getString,
+  getThings,
   getTrace,
   withdrawRun,
 } from "./api.js";
@@ -15,7 +16,7 @@ import { cupDaysLeft } from "./cup.js";
 import { deckMarkup, followKeyFor, offerOrbit, wireDeck } from "./deck.js";
 import { colourLanes } from "./lanes.js";
 import { MIN } from "./brightness.js";
-import { formatEventFacts, isStage, isTug } from "./format.js";
+import { formatEventFacts, isRoom, isStage, isTug } from "./format.js";
 import { roundCard } from "./roundcard.js";
 import { dress, eventGuideHref, menuHref } from "./router.js";
 import { footer, settleIdentity, signage } from "./signage.js";
@@ -269,10 +270,17 @@ export async function renderRace(root, { event, state }) {
     return strings.get(runId);
   }
 
+  // A room's things beside its duck, fetched once a run.
+  const things = new Map();
+  async function thingsFor(runId) {
+    if (!things.has(runId)) things.set(runId, await getThings(runId));
+    return things.get(runId);
+  }
+
   async function race(runIds, tiers = new Map()) {
     const [published, strung] = await Promise.all([
       Promise.all(runIds.map((runId) => traceFor(runId, replayed))),
-      Promise.all(isTug(event) ? runIds.map(stringFor) : []),
+      Promise.all(isTug(event) ? runIds.map(stringFor) : isRoom(event) ? runIds.slice(0, 1).map(thingsFor) : []),
     ]);
     const lanes = runIds.map((runId, i) => replayLane(event, casts.get(runId), published[i], {
       runId,
@@ -283,8 +291,9 @@ export async function renderRace(root, { event, state }) {
       name: names.get(runId),
       traceSeed: replayed ?? seeds.get(runId),
     }, strung[i]));
-    // A performance plays alone on the stage, a rated run alone against the reference duck.
-    const solo = isStage(event) || isTug(event);
+    // A performance plays alone on the stage, a rated run alone against the reference duck, a tidy-up
+    // alone in its room.
+    const solo = isStage(event) || isTug(event) || isRoom(event);
     viewer.setLanes(arrangeLanes(board, solo ? lanes.slice(0, 1) : lanes), event);
   }
 
@@ -303,7 +312,7 @@ export async function renderRace(root, { event, state }) {
       }
       return rows;
     },
-    opening: podium,
+    opening: (rows) => podium(rows, event.metric),
     onRace: race,
     onWithdraw: async (runId, policy) => {
       // Asked before doing, because it is someone's standing and the button

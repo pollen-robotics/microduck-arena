@@ -139,6 +139,13 @@ describe("the tug of war counts in centimetres", () => {
   });
 });
 
+describe("a room scores in points", () => {
+  it("prints the score to the hundredth of a point, whatever its seeds tidied: never a DNF", () => {
+    expect(formatScore(62.7345, { finished: 0, metric: "mean_tidy_points" })).toBe("62.73 pts");
+    expect(formatScore(150, { finished: 5, metric: "mean_tidy_points" })).toBe("150.00 pts");
+  });
+});
+
 describe("countdown", () => {
   it("counts down in the largest units that matter", () => {
     expect([0, 4_500, 65_000, 3_725_000, 90_061_000].map(countdown)).toEqual(["0:00", "0:05", "1:05", "1:02:05", "1d 01:01:01"]);

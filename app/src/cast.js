@@ -3,7 +3,7 @@
 // beside the traces the server sends for it, one per duck. Duck 0 is the star: the entry's own
 // policy, the one the followspot follows.
 
-import { isStage, isTug } from "./format.js";
+import { isRoom, isStage, isTug } from "./format.js";
 import { TRACE_WIDTH, leadIn } from "./replay.js";
 import { ratingLane } from "./tug.js";
 
@@ -37,7 +37,7 @@ export function replaySeed(event, row) {
  * giant, so that the giant stays in the picture with them; null, the page's own close chase, elsewhere.
  */
 export function pageCamera(event) {
-  return event.lights ? event.clip.camera : null;
+  return event.lights || isRoom(event) ? event.clip.camera : null;
 }
 
 /**
@@ -46,12 +46,14 @@ export function pageCamera(event) {
  * entry on its end of the string, the reference on the other); on a lane the one duck that raced.
  * `lane` is what the page draws it with: run id, name, tier, colour, livery, and on a tug the bout's
  * seed, `traceSeed`; on a lights event the frame its duck was caught on, `caught`, as the trace was served.
+ * On a room, `beside` is its things (api.js getThings); on a tug, its string.
  */
-export function replayLane(event, cast, traces, lane, string) {
+export function replayLane(event, cast, traces, lane, beside) {
   if (isStage(event)) {
     return { ...lane, ducks: stageDucks(cast, traces, null, { livery: lane.livery, eventRig: event.rig }) };
   }
-  if (isTug(event)) return { ...lane, ...ratingLane(traces, null, string, lane) };
+  if (isTug(event)) return { ...lane, ...ratingLane(traces, null, beside, lane) };
+  if (isRoom(event)) return { ...lane, trace: traces[0], things: beside };
   return event.lights ? { ...lane, trace: traces[0], caught: traces.caught } : { ...lane, trace: traces[0] };
 }
 
