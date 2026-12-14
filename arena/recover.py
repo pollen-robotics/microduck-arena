@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from .constants import RUNNER_VERSION
 from .hub_fetch import rig_of
-from .manifest import higher_wins
+from .manifest import score_line
 
 # The tag the ecosystem searches policies by.
 TAG = "microduck-policy"
@@ -250,8 +250,7 @@ def recover(store, events, all_tagged=False, reader=None, on_event=None) -> list
             )
             restored.append(record)
             if on_event:
-                score = f"{result.score:.1f} cm" if higher_wins(event.id) else f"{result.score:.3f}s"
-                on_event(f"recovered {candidate.repo_id} on {event.id}: {score}")
+                on_event(f"recovered {candidate.repo_id} on {event.id}: {score_line(event.id, result.score)}")
         except Exception as exc:  # noqa: BLE001
             # Deliberately broad, and reported rather than hidden. A recovery
             # races arbitrary third-party ONNX files through MuJoCo; the set of

@@ -19,6 +19,7 @@ from ..course import (
     RING_ROPE_RADIUS_M,
     ring_posts,
     ring_ropes,
+    room_walls,
     wall_boxes,
 )
 from ..cup import reached
@@ -29,8 +30,9 @@ from ..lights import served
 from ..manifest import Manifest, ManifestError, all_events, load_event
 from ..points import boards_by_user, receipts, revealed_final, standings
 from ..store import CLIP_MEDIA, RunRecord, clip_version
+from ..tidy import served as tidy_served
 from ..timeline import EDGE_MARGIN_M, MIN_SPACING_M
-from ..trace import decode, decode_caught, decode_settle, decode_string
+from ..trace import decode, decode_caught, decode_mouth, decode_settle, decode_string, decode_things
 
 router = APIRouter(prefix="/api")
 
@@ -52,8 +54,8 @@ def event_summary(manifest: Manifest) -> dict:
         # colour. The board and the race page do not read it.
         "category": manifest.category,
         "metric": manifest.metric,
-        # "lane", "stage" or "tug": what the page draws, and how it words a result. A stage has no
-        # lane, no line and no speed (the lane fields below are a lane's alone).
+        # "lane", "stage", "tug" or "room": what the page draws, and how it words a result. A stage
+        # has no lane, no line and no speed (the lane fields below are a lane's alone).
         "course": manifest.course.kind,
         # The whole vote configuration, or null. The page reads this to decide
         # whether the VOTE badge, the vote button and the #/v/ route exist.
@@ -92,6 +94,20 @@ def event_summary(manifest: Manifest) -> dict:
             # Every seed's timetable, so the page draws the giant in step with
             # any replay and never draws a random number itself.
             "lights": served(manifest) if manifest.lights else None,
+        }
+    elif manifest.course.kind == "room":
+        # The room the physics compiles, its walls, its places and the shapes of its things, so the
+        # page draws what the duck walks into and carries; their poses it reads from the run's file
+        # (/runs/{id}/things). No line, so no length; a sweep, as a race has.
+        summary |= {
+            "size_m": list(manifest.course.size_m),
+            "back_m": manifest.course.back_m,
+            "walls": _boxes(room_walls(manifest.course)),
+            "room": tidy_served(manifest),
+            "sweep_lo": manifest.sweep.lo,
+            "sweep_hi": manifest.sweep.hi,
+            "sweep_step": manifest.sweep.step,
+            "sweep_count": len(manifest.sweep.speeds()),
         }
     elif manifest.course.kind == "stage":
         # The stage's floor and its cap, so the server's placement rules, the workshop's plan and
@@ -505,6 +521,56 @@ def run_settle(run_id: str, request: Request, seed: int | None = None) -> Respon
         return frames_response(decode_settle(store.trace(run_id), key))
     except KeyError:
         raise _no_trace_of(record, key) from None
+
+
+@router.get("/runs/{run_id}/things")
+def run_things(run_id: str, request: Request) -> Response:
+    """A room's things, the settle's poses then the timed ones (`poses_response`); a 404 for a run without them."""
+    store = request.app.state.store
+    _find_run(store, run_id)
+    try:
+        settle, things, tidied, away = decode_things(store.trace(run_id))
+    except (FileNotFoundError, KeyError, ValueError):
+        raise HTTPException(status_code=404, detail=f"run {run_id} has no things") from None
+    return poses_response(settle, things, tidied, away)
+
+
+def poses_response(settle: np.ndarray, things: np.ndarray, tidied: list[int | None],
+                   away: list[tuple[int, int, int | None]]) -> Response:
+    """A room's (frames, THINGS, 7) poses on the wire: little-endian float32, the settle's frames then
+    the timed ones, each thing's position then its quaternion w, x, y, z. X-Frame-Count counts the
+    timed frames, X-Settle-Frame-Count the settle's; X-Tidied gives the timed frame each thing was put
+    away on, -1 for one the seed did not end with put away; X-Away every stretch a thing lay put away,
+    `thing:from:to` in timed frames, -1 for a `to` at the end."""
+    return Response(
+        content=np.ascontiguousarray(np.concatenate([settle, things]), dtype="<f4").tobytes(),
+        media_type="application/octet-stream",
+        headers={
+            "X-Frame-Count": str(len(things)),
+            "X-Settle-Frame-Count": str(len(settle)),
+            "X-Thing-Count": str(things.shape[1]),
+            "X-Tidied": ",".join(str(-1 if at is None else at) for at in tidied),
+            "X-Away": ",".join(f"{k}:{start}:{-1 if end is None else end}" for k, start, end in away),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/runs/{run_id}/mouth")
+def run_mouth(run_id: str, request: Request) -> Response:
+    """A room's duck's mouth, how far open (rad), little-endian float32: the settle's frames then the
+    timed ones; X-Frame-Count counts the timed, X-Settle-Frame-Count the settle's. A 404 without one."""
+    store = request.app.state.store
+    _find_run(store, run_id)
+    try:
+        settle, opening = decode_mouth(store.trace(run_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"run {run_id} has no mouth") from None
+    return Response(
+        content=np.ascontiguousarray(np.concatenate([settle, opening]), dtype="<f4").tobytes(),
+        media_type="application/octet-stream",
+        headers={"X-Frame-Count": str(len(opening)), "X-Settle-Frame-Count": str(len(settle)), "Cache-Control": "no-store"},
+    )
 
 
 @router.get("/runs/{run_id}/string")

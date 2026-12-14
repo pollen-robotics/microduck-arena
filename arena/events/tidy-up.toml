@@ -1,0 +1,89 @@
+id           = "tidy-up"
+order        = 60
+title        = "Tidy Up"
+category     = "race"
+kind         = "perpetual"
+rig          = "legs"
+# Three minutes to put five things away: a guided walk of about 7 m at the reference walker's
+# pace, three picks off the floor, a bite off a footstool and a push under a shoe bench. Each thing scores
+# its points ([tidy] points) when its seed ends with it put away (arena/tidy.py, mean_tidy_points).
+time_limit_s = 180.0
+metric       = "mean_tidy_points"
+seeds        = [1, 2, 3, 4, 5]
+
+# A playroom at the microducks' scale, 2.4 m square inside walls as high as a lane's: the duck
+# starts 0.3 m in from the back wall, behind its start line, facing the far wall.
+[course]
+kind          = "room"
+size_m        = [2.4, 2.4]
+back_m        = 0.3
+wall_height_m = 0.15
+
+# The guide writes the twist and the head on every step (arena/tidy.py), and during a ground pick the
+# pick's phase into the twist and its flag into the body's yaw (body[5]); the body stays as declared
+# otherwise.
+[command]
+vel  = [0.45, 0.0, 0.0]
+head = [0.0, 0.0, 0.0, 0.0]
+body = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+[start]
+keyframe = "STAND"
+settle_s = 0.5
+
+[start.perturbation]
+joint_rad = 0.01
+yaw_deg   = 2.0
+
+[termination]
+fall_gravity_z = -0.5
+fall_hold_s    = 0.3
+
+# The guide's cruising speed: it walks the duck at this speed between things and slows down as it
+# arrives. Pollen's velstand stands still under about 0.35, so the guide never asks for less than 0.45.
+[sweep]
+lo        = 0.45
+hi        = 0.90
+step      = 0.05
+finalists = 2
+
+# The duck has a real mouth: Pollen's jaw on its hinge, opening to +30 degrees and shutting to -5,
+# squeezing what it holds; a thing stays in the beak only as long as the two rubber pads grip it
+# (arena/mouth.py). Everything lies on the floor, at its real height, but the phone, whose end sticks
+# out over a footstool 20.5 cm high; the sneaker is too heavy and is pushed. Every seed lays the floor
+# out anew, the floor things 22 cm at least from one another.
+#
+# The guide walks the duck between things with its neck level and its head raised 0.3 rad, and turns
+# it toward where it is going as the lane's heading hold does. At a thing on the floor it lines the duck
+# up and runs the ground pick as the robot's daemon does, the mouth open going down and shut at the
+# bottom; at the phone it aims the beak level, opens, slides in, shuts and lifts (arena/tidy.py).
+[tidy]
+spacing_m    = 0.22
+walk_head    = [0.0, -0.3]
+gain         = 2.0
+max_yaw_rate = 1.5
+# What each thing scores, by how hard it is to put away, set from the reference duck: each thing alone
+# in the room, 32 seeds of 55 s, the share s it ends put away, scores 10 * round(1 + 4 * (1 - s)),
+# halves up (the design spec). A thing scores when its seed ends with it put away, lying in its
+# place; one that leaves its place scores nothing until it is put away again. A seed's points are its
+# things', scored when the last of them was put away (at the time limit for a seed with none). The
+# board ranks the seeds' mean points, the higher first, and at equal points the earlier: the score is
+# mean points + EPS * (1 - mean time scored / time limit), EPS = gcd(points) / (2 * seeds) (1.0 with
+# these): half the smallest gap between two means of points, so no time outweighs a point.
+points       = { ball = 10, sock = 10, phone = 20, pen = 40, sneaker = 10 }
+
+# The whole tidy-up on tape, at life speed.
+[clip]
+tape_max_s = 180.0
+
+# The room from in front of the duck, three-quarters to its side, looking back at it: the beak and
+# what it holds face the camera as the duck reaches for the stands and carries to the baskets, all
+# toward the far wall. It follows the duck round, smoothed along and across, from high
+# enough to see over the far wall.
+[clip.camera]
+kind          = "chase"
+back          = -0.75
+height        = 0.85
+side          = 0.75
+target_height = 0.12
+track         = true

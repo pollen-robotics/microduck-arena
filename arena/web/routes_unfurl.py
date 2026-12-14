@@ -25,6 +25,10 @@ def describe(record, place, event) -> str:
         if record.seeds_finished == 0:
             return f"@{record.user}'s duck performed on {event.title}; the performance was cut short."
         return f"@{record.user}'s duck gave a {record.score:.2f} s performance on {event.title}."
+    if event.course.kind == "room":
+        # A room's score is its points, whatever its seeds left out: no seed tidied whole is no DNF.
+        said = f"@{record.user}'s duck scores {record.score:.2f} points on {event.title}"
+        return f"{said}, #{place.rank} on the board." if place.on_board else f"{said}."
     if higher_wins(event.id):
         said = f"@{record.user}'s duck holds a {record.score:.1f} cm rating on the {event.title}"
         return f"{said}, #{place.rank} on the board." if place.on_board else f"{said}."

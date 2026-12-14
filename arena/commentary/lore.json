@@ -29,6 +29,8 @@
     {"id": "floor-moves", "tags": ["rollers"], "memory": "A good roller run looks as if the duck stands still and the floor does the work."},
     {"id": "statues", "tags": ["lights"], "memory": "A sock heist asks a duck for the one thing a walker is never trained for: to freeze mid-stride the moment the giant microduck turns its head, and stand there while it stares."},
     {"id": "the-giant", "tags": ["lights"], "memory": "The giant microduck never leaves its nest of socks: all it does is turn its head round over its shoulder with a very deep quack, and every little duck on the lane has to stop dead."},
+    {"id": "no-hands", "tags": ["tidy"], "memory": "A microduck has a mouth and no hands: to take a ball off its stand it bows, opens its jaw, slides it over the ball and shuts it, all on two feet, which Peter calls a bow and Ray calls a gamble."},
+    {"id": "too-heavy", "tags": ["tidy"], "memory": "The sneaker weighs more than a quarter of the duck: it cannot be carried, only pushed along its green arrows and up the ramp, and Ray swears the sneaker pushes back."},
     {"id": "motors-off", "tags": ["caught"], "memory": "A duck caught moving is not sent back to the start: its motors switch off and it folds up where it stands, a few steps short of the socks it came for."},
     {"id": "no-clock", "tags": ["vote"], "memory": "On the stage there is no clock to beat and no line to cross: the duck only has to keep everyone watching."},
     {"id": "uncounted-vote", "tags": ["vote"], "memory": "Peter would vote for every act on the stage; Ray reminds him that a commentator's vote is the only vote nobody counts."},

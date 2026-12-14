@@ -87,6 +87,23 @@ def wall_boxes(course) -> list[tuple[str, tuple[float, float, float], tuple[floa
     ]
 
 
+def room_walls(course) -> list[tuple[str, tuple[float, float, float], tuple[float, float, float]]]:
+    """A room's four walls, `(name, pos, half_extents)` as `wall_boxes`: each stands outside the
+    room's floor, `back_m` behind the start and `size_m` deep and wide, and the four meet at the
+    corners."""
+    depth, width = course.size_m
+    t, half_h = WALL_THICKNESS_M, course.wall_height_m / 2
+    mid_x = depth / 2 - course.back_m
+    along_x = (depth / 2 + t, t / 2, half_h)
+    along_y = (t / 2, width / 2 + t, half_h)
+    return [
+        ("wall_back", (-course.back_m - t / 2, 0.0, half_h), along_y),
+        ("wall_far", (depth - course.back_m + t / 2, 0.0, half_h), along_y),
+        ("wall_left", (mid_x, width / 2 + t / 2, half_h), along_x),
+        ("wall_right", (mid_x, -width / 2 - t / 2, half_h), along_x),
+    ]
+
+
 @functools.cache
 def string_offset(rig: str = "legs") -> tuple[float, float, float]:
     """Where the string is tied, in the trunk's frame: the base of the neck, the `neck` body's
@@ -265,6 +282,9 @@ def _inject_course(root: ET.Element, manifest: Manifest) -> None:
 
     _sub(body, "geom", name="floor", type="plane", size="0 0 0.05", pos="0 0 0")
     if course.kind == "stage":
+        return
+    if course.kind == "room":
+        _boxes(body, room_walls(course))
         return
 
     _boxes(body, wall_boxes(course))

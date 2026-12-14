@@ -243,14 +243,15 @@ class _Sim:
 
 
 def _start(
-    manifest: Manifest, model, policies, yaws_deg, seed: int, commands, sites=()
+    manifest: Manifest, model, policies, yaws_deg, seed: int, commands, sites=(), observe=None
 ) -> tuple[_Sim, np.ndarray, np.ndarray]:
     """Every run's opening, lane, stage or tug: training's reset of every duck on
     `model` (one policy and one yaw per duck, in duck order), then the untimed
     settle, each duck on its command. Returns the simulation where the clock
     starts, the settle's frames, (ducks, settle steps + 1, TRACE_WIDTH), and the
     points of `sites` beside each, (settle steps + 1, sites, 3): a lane and a
-    stage pass none and record none."""
+    stage pass none and record none. `observe(data, frame)`, if given, is called
+    beside every settle frame recorded: a room records its things' poses there."""
     data = mujoco.MjData(model)
     adrs = [_Addresses.of(model, manifest.start.keyframe, duck_prefix(k)) for k in range(len(policies))]
     streams = [_streams(manifest.id, seed, k) for k in range(len(policies))]
@@ -287,6 +288,8 @@ def _start(
         sim.record(settle[:, frame])
         if len(sites):
             sim.points(settle_points[frame])
+        if observe is not None:
+            observe(data, frame)
     return sim, settle, settle_points
 
 

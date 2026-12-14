@@ -17,9 +17,10 @@ from .constants import CTRL_DT
 from .evaluate import evaluate, trace_file
 from .hub_fetch import FetchError, fetch_references
 from .index import ENTRANTS, leaderboard
-from .manifest import ManifestError, all_events, higher_wins, load_event
+from .manifest import ManifestError, all_events, load_event
 from .policy import PolicyError, load_policy
 from .store import LocalStore, RunRecord, lone_cast, new_id
+from .tidy import N_THINGS
 from .timeline import TimelineError, load_troupe
 from .tug import SIDES, entry_side
 
@@ -52,6 +53,21 @@ def _print_rating(result) -> None:
     for r in result.per_seed:
         print(f"seed {r.seed}: {SIDES[entry_side(r.seed)]:<4} {r.status:<8} {r.score_cm:+7.1f} cm at {r.time_s:.2f} s")
     print(f"rating: {result.score:.1f} cm · replay from seed {result.trace_seed}")
+
+
+def _print_tidy(result) -> None:
+    """A room: the guide's cruising speeds scanned, then every seed's things put away and its points."""
+    print(f"sweep {len(result.scan)} cruising speeds "
+          f"{result.scan[0].command_vx:.2f}–{result.scan[-1].command_vx:.2f} m/s")
+    for point in result.scan:
+        print(f"  {point.command_vx:>5.2f} m/s  {point.status:<8} {point.progress_m:.0f}/{N_THINGS} put away")
+    print(f"\nscored at {result.command_vx:.2f} m/s")
+    for r in result.per_seed:
+        timing = f"{r.time_s:.2f}s" if r.time_s is not None else "—"
+        scored = f"{r.points} points, the last at {r.points_at_s:.2f} s" if r.points else "0 points"
+        print(f"seed {r.seed}: {r.status:<8} {r.tidied}/{N_THINGS} put away  {timing}  {scored}")
+    print(f"\nscore {result.score:.2f} pts · {result.seeds_finished}/{len(result.per_seed)} tidied whole · "
+          f"replay from seed {result.trace_seed}")
 
 
 def _print_stage(manifest, result, troupe, name: str | None) -> None:
@@ -88,6 +104,9 @@ def _cmd_score(args) -> int:
     elif manifest.course.kind == "tug":
         result = evaluate(manifest, policy)
         _print_rating(result)
+    elif manifest.course.kind == "room":
+        result = evaluate(manifest, policy)
+        _print_tidy(result)
     else:
         result = evaluate(manifest, policy)
         _print_sweep(result)
@@ -129,14 +148,16 @@ def _cmd_board(args) -> int:
         print(f"no runs recorded for {manifest.id}")
         return 0
 
-    rating = higher_wins(manifest.id)
+    rating = manifest.course.kind == "tug"
+    room = manifest.course.kind == "room"
     # A tug's fixed command walks backwards, no speed it was scored at: no cmd column.
     cmd = "" if rating else f"{'cmd':>10}"
     print(f"{manifest.title}\n")
-    print(f"{'#':<4}{'who':<16}{'policy':<20}{'rating' if rating else 'time':>10}{'seeds':>8}{cmd}")
+    heading = "rating" if rating else "score" if room else "time"
+    print(f"{'#':<4}{'who':<16}{'policy':<20}{heading:>10}{'seeds':>8}{cmd}")
     for row in rows:
         r = row.record
-        score = f"{r.score:>7.1f} cm" if rating else f"{r.score:>9.3f}s"
+        score = f"{r.score:>7.1f} cm" if rating else f"{r.score:>6.2f} pts" if room else f"{r.score:>9.3f}s"
         speed = "" if rating else f"{r.command_vx:>8.2f}m/s"
         print(f"{row.rank:<4}{r.user:<16}{r.policy_name:<20}"
               f"{score}{r.seeds_finished:>5}/{len(r.per_seed)}{speed}")
