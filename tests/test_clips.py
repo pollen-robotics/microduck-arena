@@ -363,6 +363,16 @@ def test_a_rated_run_is_described_by_its_rating():
         "@eve's duck holds a 4.2 cm rating on the Tug of War, #2 on the board.")
 
 
+def test_a_rooms_run_is_described_by_its_points_whatever_its_seeds_left_out():
+    from arena.index import Standing
+    from arena.manifest import load_event
+    from arena.web.routes_unfurl import describe
+
+    record = make_record(user="eve", event_id="tidy-up", score=18.4828, seeds_finished=0)
+    assert describe(record, Standing(1, True, []), load_event("tidy-up")) == (
+        "@eve's duck scores 18.48 points on Tidy Up, #1 on the board.")
+
+
 def test_a_cup_s_match_clips_render_sixteen_at_once(tmp_path, monkeypatch):
     """A 23-entrant cup owes 62 match clips two hours before it premieres: four at once took about two hours."""
     api = FakeJobs()

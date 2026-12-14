@@ -175,12 +175,13 @@ def test_concurrent_readers_share_one_refresh(tmp_path):
     assert len({id(snapshot) for snapshot in got}) == 1
 
 
-def test_a_run_is_committed_with_its_score_in_seconds_or_centimetres(tmp_path):
+def test_a_run_is_committed_with_its_score_in_seconds_centimetres_or_points(tmp_path):
     hub = FakeHub(tmp_path)
     store = HubStore("org/runs", api=hub)
     store.append(make_record(score=21.5), b"trace")
     store.append(make_record(event_id="tug-of-war", score=-15.24), b"trace")
-    assert hub.messages == ["sprint-2m: alice 21.500s", "tug-of-war: alice -15.2 cm"]
+    store.append(make_record(event_id="tidy-up", score=18.4828), b"trace")
+    assert hub.messages == ["sprint-2m: alice 21.500s", "tug-of-war: alice -15.2 cm", "tidy-up: alice 18.48 pts"]
 
 
 def test_a_write_is_read_back_at_once(tmp_path):

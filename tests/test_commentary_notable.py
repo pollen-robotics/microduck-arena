@@ -74,10 +74,11 @@ def test_leading_two_events_publishing_on_every_event_and_a_busy_day():
     tug = run("alice", 4.0, "2026-09-10T09:15:00Z", event="tug-of-war")
     # Published, but no lead: a board's top run that finished no seed leads nothing.
     lights = run("alice", 60.0, "2026-09-10T10:00:00Z", finished=0, event="sock-heist-6m")
+    tidy = run("alice", 324.0, "2026-09-10T10:30:00Z", finished=0, event="tidy-up")
     first = run("alice", 12.9, "2026-09-11T08:00:00Z")
     second = run("alice", 12.7, "2026-09-11T09:00:00Z")
     mine = run("alice", 12.4, "2026-09-11T10:00:00Z")
-    facts = facts_for(mine, hill, roller, tug, lights, first, second)
+    facts = facts_for(mine, hill, roller, tug, lights, tidy, first, second)
     # Titles come in `all_events()` order, which is by event id.
     assert facts["notable#/leads-events"].text == (
         "@alice now leads 4 events at once: 1.5 m Hill Climb, 2 m Roller Sprint, 2 m Sprint, Tug of War.")
