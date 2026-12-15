@@ -327,6 +327,59 @@ body { font: 15px/1.55 var(--body); background: var(--warm-paper); }
   .orbit-hint__touch { display: inline; }
 }
 
+/* ── a room's legend ──────────────────────────────────────────────────── */
+
+/* What each thing of a room scores, in the picture's top corner (tidy.js roomLegend): a line a thing,
+   its swatch in its own colour, ticked while it lies put away, and under them the points of those
+   that do. The follow key's quiet: deep ink, a light grey rule, grey mono lettering; a thing put away
+   comes up in paper, its tick and the points in lime, the charter's go. Never in the drag's way. */
+.room-legend {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 18px;
+  display: grid;
+  gap: 7px;
+  min-width: 9.5rem;
+  padding: 8px 10px;
+  font: 400 0.68rem/1 var(--mono);
+  letter-spacing: var(--mono-tracking-min);
+  text-transform: uppercase;
+  color: var(--paper-60);
+  background: var(--deep-ink);
+  border: 2px solid var(--paper-60);
+  pointer-events: none;
+}
+.room-legend ol {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.room-legend li { display: flex; align-items: center; gap: 6px; }
+.room-legend li i { width: 8px; height: 8px; flex: none; }
+.room-legend li b { margin-left: auto; padding-left: 10px; font-weight: 400; }
+.room-legend__tick { visibility: hidden; color: var(--lime); }
+.room-legend li.away { color: var(--paper); }
+.room-legend li.away .room-legend__tick { visibility: visible; }
+.room-legend__total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--paper-60);
+  color: var(--paper);
+}
+.room-legend__total b { font: 400 1.05rem/1 var(--display); color: var(--lime); }
+/* A phone's picture is narrow: the legend keeps to a smaller corner of it. */
+@media (max-width: 560px) {
+  .room-legend { top: 8px; left: 8px; gap: 5px; min-width: 0; padding: 6px 8px; font-size: 0.58rem; }
+  .room-legend__total b { font-size: 0.9rem; }
+}
+
 /* ── the board ────────────────────────────────────────────────────────── */
 
 /* The pegboard, hung by hand: warm paper inside a 3 px ink frame on its own

@@ -24,9 +24,9 @@ export const boardsheetMarkup = `
     <div id="board"></div>
   </div>`;
 
-/** The lanes a fresh board opens on: the first three finishers (board.js). */
-export const podium = (rows) =>
-  buildRows(rows).filter((row) => row.selected && row.runId).map((row) => row.runId);
+/** The lanes a fresh board opens on: the first three finishers (board.js), on a room its first rows. */
+export const podium = (rows, metric) =>
+  buildRows(rows, { metric }).filter((row) => row.selected && row.runId).map((row) => row.runId);
 
 /**
  * Wire the sheet.

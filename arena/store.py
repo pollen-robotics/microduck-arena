@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .evaluate import SeedResult, seed_row
-from .manifest import higher_wins
+from .manifest import score_line
 
 _BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford, ULID-style
 _TAIL_BITS = 60  # 12 base32 chars
@@ -193,7 +193,8 @@ class RunRecord:
             score=raw["score"],
             seeds_finished=raw["seeds_finished"],
             per_seed=tuple(
-                SeedResult(seed=r["seed"], status=r["status"], time_s=r["time_s"], score_cm=r.get("score_cm"))
+                SeedResult(seed=r["seed"], status=r["status"], time_s=r["time_s"], score_cm=r.get("score_cm"),
+                           tidied=r.get("tidied"), points=r.get("points"), points_at_s=r.get("points_at_s"))
                 for r in raw["per_seed"]
             ),
             trace_seed=raw["trace_seed"],
@@ -656,7 +657,7 @@ class HubStore:
         from huggingface_hub import CommitOperationAdd
 
         run_path = f"runs/{record.event_id}/{record.run_id}.json"
-        score = f"{record.score:.1f} cm" if higher_wins(record.event_id) else f"{record.score:.3f}s"
+        score = score_line(record.event_id, record.score)
         # Match LocalStore's refusal to overwrite. CommitOperationAdd would
         # otherwise apply a re-append of the same record — a retry loop in the
         # web layer, say — as a silent overwrite, which is exactly the history

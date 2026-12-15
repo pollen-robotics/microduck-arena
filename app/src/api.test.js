@@ -18,6 +18,7 @@ import {
   getSettle,
   getShow,
   getString,
+  getThings,
   getTrace,
   matchClipUrl,
 } from "./api.js";
@@ -92,6 +93,18 @@ describe("a tug's string", () => {
     const { settle, trace } = await getString("R1");
     expect(globalThis.fetch).toHaveBeenCalledWith("/api/runs/R1/string");
     expect([settle.length, trace.length]).toEqual([102, 153]);
+  });
+});
+
+describe("a room's things", () => {
+  it("are cut at the settle's count, with when each lay put away", async () => {
+    respondWith({
+      bytes: new Float32Array(3 * 2 * 7).buffer,
+      headers: { "X-Thing-Count": "2", "X-Frame-Count": "2", "X-Settle-Frame-Count": "1", "X-Tidied": "-1,4", "X-Away": "0:1:3,1:4:-1" },
+    });
+    const { settle, trace, tidied, away } = await getThings("R1");
+    expect(globalThis.fetch).toHaveBeenCalledWith("/api/runs/R1/things");
+    expect([settle.length, trace.length, tidied, away]).toEqual([14, 28, [-1, 4], [[0, 1, 3], [1, 4, -1]]]);
   });
 });
 

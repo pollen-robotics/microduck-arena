@@ -18,6 +18,7 @@ import {
   PCFSoftShadowMap,
   PMREMGenerator,
   Scene,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
@@ -39,7 +40,7 @@ import { loadCalls } from "./live/voice.js";
 import { isMuted } from "./sound.js";
 import { buildCourse, buildMarker, laneOffsetZ, laneSpacing } from "./course.js";
 import { attachStadium } from "./stadium.js";
-import { isStage, isTug } from "./format.js";
+import { isRoom, isStage, isTug } from "./format.js";
 import { buildJudges } from "./judges.js";
 import { firstAcross, laneOut, lightAt, timetableOf } from "./lights.js";
 import { buildGiant, loadHeistVenue } from "./giant.js";
@@ -54,6 +55,7 @@ import { Player, applyFrame, frameAt, frameCount, CTRL_DT } from "./replay.js";
 import { readBrightness, writeBrightness } from "./brightness.js";
 import { buildString, stringAt, tugDucks, tugPose, tugSpan, tugString } from "./tug.js";
 import { RING_RISE, buildTugVenue } from "./tug-venue.js";
+import { buildRoom, openingTrack, roomLegend, roomSide, thingsTrack } from "./tidy.js";
 import { HALLOWEEN, dress, hauntRing, hauntStage, hauntTrack } from "./halloween.js";
 import { SWEEP_TURN, sweepAt } from "./sweep.js";
 
@@ -220,6 +222,23 @@ export function chaseAcross(lanes, seconds) {
   return across / weight;
 }
 
+/**
+ * Where a room's chase follows its one duck along x at `seconds` of the replay: its trunk's x
+ * averaged over the same Hann window as chaseAcross, so a duck turning on the spot or swaying in
+ * its stride does not shake the picture. Pure, so it is testable.
+ */
+export function chaseAlong(trace, seconds) {
+  const centre = Math.floor(seconds / CTRL_DT);
+  const last = frameCount(trace) - 1;
+  let along = 0, weight = 0;
+  for (let k = -TRACK_REACH; k <= TRACK_REACH; k += TRACK_EVERY) {
+    const w = 0.5 + 0.5 * Math.cos((Math.PI * k) / (TRACK_REACH + TRACK_EVERY));
+    along += w * frameAt(trace, Math.max(0, Math.min(last, centre + k)))[0];
+    weight += w;
+  }
+  return along / weight;
+}
+
 // How far behind its leader a tracking chase over several lanes still keeps a duck in front of
 // it: short, so that the field's camera leaves a trailing duck behind sooner and comes up to the
 // dive into the socks rather than filming it from behind that duck, metres away. How far beyond a
@@ -371,6 +390,7 @@ export async function createViewer(
   canvas,
   {
     onChaseChange, rig: rigName = "legs", manual = false, camera: spec = null, hushed = () => false, lights = false,
+    closeUp = false,
   } = {},
 ) {
   // `rigName` and not `rig`, because setLanes below names each lane's built
@@ -492,6 +512,11 @@ export async function createViewer(
   let tug = null;
   // A tug's own venue round its ring, whose ropes and posts are the served ones, the physics' own.
   let venue = null;
+  // A room (Tidy Up): its places and its things, and the things' poses, a frame each, in step with
+  // its one duck; and, on a page, its legend over the picture: what each thing scores.
+  let tidyRoom = null;
+  let roomThings = null;
+  let legend = null;
   // The stadium's crowd, rebuilt with the course: posed in draw, disposed
   // with the course in clearScene.
   let audience = null;
@@ -542,6 +567,11 @@ export async function createViewer(
     lanes = [];
     tug?.rope.dispose();
     tug = null;
+    tidyRoom?.dispose();
+    tidyRoom = null;
+    roomThings = null;
+    legend?.element.remove();
+    legend = null;
     if (course) {
       audience?.dispose();
       audience = null;
@@ -554,7 +584,10 @@ export async function createViewer(
   // out or in until the `span` it must hold fits the frame as it is now (tug.js tugPose), so a resized
   // page or a portrait clip keeps both ends in.
   function chasePose(lead, rise, span, across = 0, fit = 0) {
-    const pose = cameraPose(spec ?? gym?.camera, lead, sideOffset, rise, across, fit);
+    const framing = spec ?? gym?.camera;
+    // A room's chase stands on the room's side of its duck (tidy.js roomSide).
+    const framed = tidyRoom && framing?.side != null ? { ...framing, side: framing.side * roomSide(across) } : framing;
+    const pose = cameraPose(framed, lead, sideOffset, rise, across, fit);
     return span ? tugPose(pose, span, camera.aspect, camera.fov) : pose;
   }
 
@@ -562,7 +595,10 @@ export async function createViewer(
     clearScene();
     const talent = isStage(event);
     const tugged = isTug(event);
+    const roomed = isRoom(event);
     if (talent) entries = stageLanes(entries);
+    // A room plays one duck, alone with its things.
+    if (roomed) entries = entries.slice(0, 1);
     // A tug plays one lane: a bout's two ducks, every one drawn solid, and its string.
     const bout = tugged ? entries[0] : null;
     if (tugged) entries = bout ? tugDucks(bout).map((duck) => ({ ...duck, opacity: 1 })) : [];
@@ -598,6 +634,18 @@ export async function createViewer(
       if (entries.length) {
         tug = { rope: buildString(), string: tugString(bout, entries[0].lead) };
         course.add(tug.rope.group);
+      }
+    } else if (roomed) {
+      const lone = entries[0];
+      const lead = lone?.lead ?? 0;
+      tidyRoom = buildRoom(event, { away: lone?.things?.away ?? null, lead });
+      roomThings = lone?.things ? thingsTrack(lone.things, lead, event.room.things.length) : null;
+      course = tidyRoom.group;
+      scene.add(course);
+      // A clip films the room alone: its frame has its own figures and stamp.
+      if (lone?.things && !manual && canvas.parentElement) {
+        legend = roomLegend(event, { away: lone.things.away, lead });
+        canvas.parentElement.append(legend.element);
       }
     } else if (event) {
       course = attachCourse(scene, event, Math.max(1, laneCount), entries.map((entry) => entry.colour));
@@ -637,7 +685,20 @@ export async function createViewer(
       }
     }
     if (haunt) scene.add(haunt.group);
-    key.castShadow = Boolean(gym);
+    key.castShadow = Boolean(gym || tidyRoom);
+    if (tidyRoom) {
+      // The sun's shadow frames the room: its things and its duck cast theirs on its floor.
+      course.updateMatrixWorld(true);
+      const bounds = new Box3().setFromObject(course.getObjectByName("ground"));
+      bounds.max.y += 0.4;
+      const centre = bounds.getCenter(new Vector3());
+      const radius = bounds.getSize(new Vector3()).length() / 2;
+      key.target.position.copy(centre);
+      key.position.copy(SUN).multiplyScalar(radius * 2).add(centre);
+      Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius,
+        near: 0.1, far: radius * 4 });
+      key.shadow.camera.updateProjectionMatrix();
+    }
     if (gym) {
       // Whatever of the stadium stands in the sun's frame casts too; the room's
       // walls and roof stay out, or the sun would never get in.
@@ -684,16 +745,18 @@ export async function createViewer(
         if (node.isMesh) Object.assign(node, { receiveShadow: true, castShadow: true });
       });
       if (talent) placeStageDuck(rig, entry, stage.layout.centre);
-      // A tug's trace is in the world's coordinates, both ducks in the one lane.
-      else placeLane(rig, tugged ? 0 : z);
+      // A tug's trace and a room's are in the world's coordinates, every duck in the one lane.
+      else placeLane(rig, tugged || roomed ? 0 : z);
       // How the performance sounds (duck-voice.js): the beak follows its triggers and its song.
       const mouth = talent ? mouthTrack(entry.sound, frameCount(entry.trace), entry.lead) : null;
-      const jaw = mouth ? jawPivot(rig) : null;
+      // A room's duck opens its real mouth as the physics did, on Pollen's hinge (arena/mouth.py).
+      const opening = roomed && entry.opening ? openingTrack(entry.opening, entry.lead ?? 0) : null;
+      const jaw = mouth ? jawPivot(rig) : opening ? jawPivot(rig, event.room.mouth.hinge) : null;
       scene.add(rig.placer);
 
       // A race's lane ring, on the course so it climbs a slope with it (placeMarker); none on the
       // stage or a tug. Every duck's own shadow grounds it: each scene's lights cast them.
-      const marker = talent || tugged ? null : buildMarker(tier, entry.colour ?? null);
+      const marker = talent || tugged || roomed ? null : buildMarker(tier, entry.colour ?? null);
 
       // The duck's name, hung over its head in its lane's colour (white where there is no lane):
       // there is no legend over the picture, so the name rides the duck.
@@ -716,7 +779,7 @@ export async function createViewer(
           outPlate.sprite.visible = false;
         }
       }
-      return { ...entry, rig, marker, plate, outPlate, out, tier, gazeTarget: new Vector3(), mouth, jaw };
+      return { ...entry, rig, marker, plate, outPlate, out, tier, gazeTarget: new Vector3(), mouth, jaw, opening };
     });
     if (giant) {
       const crossed = firstAcross(lanes, courseLength);
@@ -780,7 +843,11 @@ export async function createViewer(
     const frames = lanes.map((lane, i) => frameAt(lane.trace, indices[i]));
     lanes.forEach((lane, i) => {
       applyFrame(lane.rig, frames[i]);
-      if (lane.jaw) lane.jaw.rotation.y = lane.mouth[indices[i]] * MOUTH_TRAVEL;
+      if (lane.jaw) {
+        lane.jaw.rotation.y = lane.mouth
+          ? lane.mouth[indices[i]] * MOUTH_TRAVEL
+          : lane.opening[Math.min(indices[i], lane.opening.length - 1)];
+      }
       // Follow both feet, including sideways drift and the lane offset.
       if (lane.marker) {
         feetPosition(lane.rig, _feet);
@@ -798,6 +865,10 @@ export async function createViewer(
     // what the chase must hold, from the west duck to the east one.
     let lead = lanes.length ? Math.max(...frames.map((frame) => frame[0])) : middle;
     let span = null;
+    tidyRoom?.pose(roomThings, indices[0] ?? 0);
+    legend?.update(indices[0] ?? 0);
+    // A room's chase follows its duck round the room, smoothed along as well as across.
+    if (tidyRoom && lanes.length) lead = chaseAlong(lanes[0].trace, player.time);
     if (tug) {
       tug.rope.update(stringAt(tug.string, indices[0]));
       const [west, east] = tugSpan(frames);
@@ -844,6 +915,58 @@ export async function createViewer(
     // picture, once, here — a roller hall's screen feeds reuse the last one.
     renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
+    if (closeUp && lanes[0]?.opening) drawCloseUp(lanes[0], indices[0]);
+  }
+
+  // A room's close-up: while its duck's mouth is open, and CLOSE_UP_S after it shuts, an inset in
+  // the corner films its head from the side, so a bite reads as one (open, in, shut, lift).
+  const CLOSE_UP_S = 2.5;
+  const insetCamera = new PerspectiveCamera(28, 4 / 3, 0.01, 10);
+  const _head = new Vector3();
+  const _ahead = new Vector3();
+  const _side = new Vector3();
+  const _size = new Vector2();
+  function drawCloseUp(lane, index) {
+    const back = Math.round(CLOSE_UP_S / CTRL_DT);
+    let open = false;
+    for (let j = Math.max(0, index - back); j <= Math.min(index, lane.opening.length - 1) && !open; j++) open = lane.opening[j] > 0.05;
+    if (!open) return;
+    lane.rig.bodies.get("jaw_soft").getWorldPosition(_head);
+    lane.rig.bodies.get("trunk_base").getWorldPosition(_trunk);
+    _ahead.subVectors(_head, _trunk).setY(0);
+    if (_ahead.lengthSq() < 1e-8) _ahead.set(1, 0, 0);
+    _ahead.normalize();
+    _side.set(-_ahead.z, 0, _ahead.x);
+    const look = _head.clone().addScaledVector(_ahead, 0.035).add(new Vector3(0, -0.045, 0));
+    insetCamera.position.copy(look).addScaledVector(_side, 0.3).addScaledVector(_ahead, -0.04).add(new Vector3(0, 0.05, 0));
+    insetCamera.lookAt(look);
+    renderer.getSize(_size);
+    const w = Math.round(_size.x * 0.36);
+    const h = Math.round((w * 3) / 4);
+    const x = _size.x - w - 14;
+    const y = 14;
+    insetCamera.aspect = w / h;
+    insetCamera.updateProjectionMatrix();
+    renderer.setScissorTest(true);
+    renderer.setScissor(x - 3, y - 3, w + 6, h + 6);
+    renderer.setViewport(x - 3, y - 3, w + 6, h + 6);
+    renderer.setClearColor(0xffffff, 1);
+    renderer.clear(true, true, false);
+    renderer.setScissor(x, y, w, h);
+    renderer.setViewport(x, y, w, h);
+    // The inset films the mouth alone: the name plates (sprites) hung over the duck and the places are
+    // left out of it, a place's plate beside the head would fill it.
+    const plates = [];
+    scene.traverse((node) => {
+      if (node.isSprite && node.visible) {
+        node.visible = false;
+        plates.push(node);
+      }
+    });
+    renderer.render(scene, insetCamera);
+    for (const node of plates) node.visible = true;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, _size.x, _size.y);
   }
 
   function tick(now) {

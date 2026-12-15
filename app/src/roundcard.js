@@ -7,7 +7,7 @@
 // importing a page to get at one component is how a view ends up dragging a
 // whole other view's imports behind it.
 
-import { formatRate, formatScore, isTug } from "./format.js";
+import { formatRate, formatScore, isRoom, isTug } from "./format.js";
 import { raceHref, voteHref } from "./router.js";
 import { symbol } from "./symbols.js";
 
@@ -28,6 +28,7 @@ const CARDS = {
   "hill-climb-1m5": { accent: "var(--cyan)", cta: "Climb!" },
   "tug-of-war": { accent: "var(--lime)", cta: "Pull!" },
   "sock-heist-6m": { accent: "var(--magenta)", cta: "Sneak in!", title: "Sock Heist" },
+  "tidy-up": { accent: "var(--sky)", cta: "Tidy up!" },
 };
 const PLAIN = { accent: "var(--paper)", cta: "Go!" };
 
@@ -59,6 +60,10 @@ function stats(event, rows) {
     box.append(stat("straighten", `${event.pit_m} m pit`), stat("sports_score", `${event.bout.time_limit_s} s bouts`), rig);
     return box;
   }
+  if (isRoom(event)) {
+    box.append(stat("straighten", `${event.size_m[0]} m room`), stat("texture", `${event.room.things.length} things`), rig);
+    return box;
+  }
   box.append(
     stat("straighten", `${event.length_m} m`),
     event.slope_deg ? stat("signal_cellular_0_bar", `${event.slope_deg}°`) : stat("texture", "Flat"),
@@ -71,7 +76,8 @@ function stats(event, rows) {
 function leaderLine(event, rows) {
   const line = el("p", "round-card__score");
   line.append(symbol("emoji_events"));
-  const leader = rows.find((row) => row.seeds_finished > 0);
+  // A room's board ranks what its seeds put away too: its leader holds it with no seed tidied whole.
+  const leader = isRoom(event) ? rows[0] : rows.find((row) => row.seeds_finished > 0);
   if (!leader) {
     line.append(el("b", null, rows.length ? "no finisher yet" : "be the first"));
     return line;

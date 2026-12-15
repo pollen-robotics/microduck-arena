@@ -259,3 +259,16 @@ def test_the_best_tug_checkpoint_is_the_strongest(checkout, fakes, hub):
         store_evaluation(run, n, score=rating)
     (ticket,) = reopen(checkout, hub).get("/api/workshop/challenges/tug-of-war/jobs").json()["jobs"]
     assert ticket["best"] == 1
+
+
+def test_the_best_tidy_up_checkpoint_scored_the_most_points_tidied_whole_or_not(checkout, fakes, hub):
+    folder = checkout / "src" / "microduck_challenges" / "tidy_up"
+    folder.mkdir()
+    (folder / "challenge.toml").write_text(SPRINT.replace('"sprint-2m"', '"tidy-up"').replace(TASK, "Mjlab-TidyUp-MicroDuck"))
+    git(checkout, "add", "-A")
+    git(checkout, "commit", "-q", "-m", "Tidy Up")
+    run = make_run(checkout, "first", checkpoints=(0, 1, 2), task="Mjlab-TidyUp-MicroDuck")
+    for n, points in ((0, 6.48), (1, 18.48), (2, 12.0)):
+        store_evaluation(run, n, score=points, finished=0)
+    (ticket,) = reopen(checkout, hub).get("/api/workshop/challenges/tidy-up/jobs").json()["jobs"]
+    assert ticket["best"] == 1

@@ -72,7 +72,10 @@ def _progress(live, run, total, state) -> dict | None:
 def _checkpoints(run, metric: str, key: str | None) -> tuple[list[dict], int | None]:
     done = summary(run, key) if run else {}
     rows = [{"n": n, **done.get(n, {"status": "queued"})} for n in (run.checkpoints if run else ())]
-    finishers = [r for r in rows if r["status"] == "evaluated" and r["seeds_finished"] > 0]
+    # A room's score counts the points its seeds made whether or not one tidied all five: every
+    # evaluated checkpoint of it counts.
+    finishers = [r for r in rows if r["status"] == "evaluated"
+                 and (r["seeds_finished"] > 0 or metric == "mean_tidy_points")]
     # A voted event is not a clock: its best is the public's to say. Elsewhere the best score wins, the
     # earliest checkpoint on a tie.
     sign = -1 if metric in HIGHER_WINS else 1

@@ -4,12 +4,12 @@
 // Two modes. Plain shows all of it at once and loops the replay. Reveal — the
 // author's first look — hides the result and plays it in beats (reveal.js).
 
-import { getClip, getMe, getRun, getString, getTrace, markSeen } from "./api.js";
+import { getClip, getMe, getRun, getString, getThings, getTrace, markSeen } from "./api.js";
 import { flipTiles } from "./animation.js";
 import { boardsheetMarkup, wireBoardsheet } from "./boardsheet.js";
 import { featured, pageCamera, replayLane, replaySeed } from "./cast.js";
 import { deckMarkup, followKeyFor, offerOrbit, wireDeck } from "./deck.js";
-import { formatSpeed, isStage, isTug } from "./format.js";
+import { formatSpeed, isRoom, isStage, isTug } from "./format.js";
 import { colourLanes, lanesFor } from "./lanes.js";
 import { onDuckPanel, onWheels, popFrom } from "./onduck.js";
 import { climbPlan, reveal, revealFor, setRanks } from "./reveal.js";
@@ -40,6 +40,8 @@ function el(tag, className, text) {
 export function replayLine(run) {
   if (isStage(run.event)) return "replay: the whole performance";
   if (isTug(run.event)) return `replay: seed ${run.trace_seed}, the median bout`;
+  // A room's speed is its guide's cruise, kept whatever its seeds tidied; its replay the median seed.
+  if (isRoom(run.event)) return `${run.command_vx.toFixed(2)} m/s · replay: seed ${run.trace_seed}, the median tidy-up`;
   const finishers = run.per_seed.filter((s) => s.status === "finish").length;
   const which =
     finishers > 1 ? "median finisher" : finishers === 1 ? "the one finisher" : "first seed";
@@ -48,24 +50,31 @@ export function replayLine(run) {
 
 /** What the scoreboard says over its number, and the stamp it lands. A stage has no time and no
  * finish: its number is the performance's length, and it was performed or cut short. A tug run's
- * number is its rating, in centimetres won from the reference duck. */
+ * number is its rating, in centimetres won from the reference duck; a room's its score, in points. */
 export function verdict(run) {
   const dnf = run.seeds_finished === 0;
   if (isStage(run.event)) return { label: "length", stamp: dnf ? "CUT SHORT" : "PERFORMED" };
   if (isTug(run.event)) return { label: "rating · cm", stamp: "RATED" };
+  if (isRoom(run.event)) {
+    const put = run.per_seed.reduce((sum, seed) => sum + (seed.tidied ?? 0), 0);
+    return { label: "score · pts", stamp: `PUT AWAY ${put}/${5 * run.seeds_total}` };
+  }
   return { label: "time", stamp: dnf ? "DNF" : `FINISHED ${run.seeds_finished}/${run.seeds_total}` };
 }
 
 /**
  * The number the scoreboard flips: a tug's rating to the tenth of a centimetre (the label says
- * the unit), a time to the millisecond, or DNF. Veiled, zeros of the number's own shape whatever
- * the run did: a DNF's three tiles beside a time's six would give the verdict away before the stamp.
+ * the unit), a room's score to the hundredth of a point, a time to the millisecond, or DNF. Veiled,
+ * zeros of the number's own shape whatever the run did: a DNF's three tiles beside a time's six
+ * would give the verdict away before the stamp.
  */
 export function flipScore(run, { veiled = false } = {}) {
-  const tug = isTug(run.event);
-  if (veiled) return tug ? "00.0" : "00.000";
-  if (run.seeds_finished === 0) return "DNF";
-  return run.score.toFixed(tug ? 1 : 3);
+  const room = isRoom(run.event);
+  const digits = isTug(run.event) ? 1 : room ? 2 : 3;
+  if (veiled) return `00.${"0".repeat(digits)}`;
+  // A room's score counts what its seeds put away even when none tidied all five: never a DNF.
+  if (run.seeds_finished === 0 && !room) return "DNF";
+  return run.score.toFixed(digits);
 }
 
 /** One seed's line: in a tug the ground the bout won, the entry's side and how it ended; in a race
@@ -73,6 +82,12 @@ export function flipScore(run, { veiled = false } = {}) {
 export function seedText(seed) {
   if (seed.score_cm != null) {
     return `${seed.score_cm >= 0 ? "+" : ""}${seed.score_cm.toFixed(1)} cm · ${SIDES[entrySide(seed.seed)]} · ${BOUT_WORDS[seed.status]}`;
+  }
+  // A room's: what the seed scored, how many of its things it ended with put away, then its time or
+  // how it ended.
+  if (seed.tidied != null) {
+    const put = `${seed.tidied}/5 put away · ${seed.time_s == null ? seed.status : `${seed.time_s.toFixed(3)}s`}`;
+    return seed.points == null ? put : `${seed.points} pts · ${put}`;
   }
   return seed.time_s == null ? seed.status : `${seed.time_s.toFixed(3)}s`;
 }
@@ -325,6 +340,12 @@ export async function renderRun(root, runId, state) {
     if (!strings.has(id)) strings.set(id, { trace: (await getString(id)).trace });
     return strings.get(id);
   };
+  // A room's things beside its duck: the page plays no settle either.
+  const things = new Map();
+  const thingsFor = async (id) => {
+    if (!things.has(id)) things.set(id, await getThings(id));
+    return things.get(id);
+  };
   let viewer = null;
   let parked = null;
   async function race(runIds, tiers) {
@@ -332,9 +353,13 @@ export async function renderRun(root, runId, state) {
       parked = [runIds, tiers];
       return;
     }
+    // A room plays one duck, alone with its things: this run's own when it is ticked.
+    if (isRoom(run.event) && runIds.includes(run.run_id)) {
+      runIds = [run.run_id, ...runIds.filter((id) => id !== run.run_id)];
+    }
     const [fetched, strung] = await Promise.all([
       Promise.all(runIds.map(traceFor)),
-      Promise.all(isTug(run.event) ? runIds.map(stringFor) : []),
+      Promise.all(isTug(run.event) ? runIds.map(stringFor) : isRoom(run.event) ? runIds.slice(0, 1).map(thingsFor) : []),
     ]);
     if (leaving.signal.aborted) return;
     const lanes = runIds.map((id, i) => replayLane(run.event, byId.get(id).cast, fetched[i], {

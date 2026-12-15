@@ -40,3 +40,56 @@ in 6.8 to 8.5 s, this duck upright throughout.
 
 It is frozen: replacing it changes every rating, so never without the owner's decision on the
 board.
+
+## The room's mouth
+
+Tidy Up's duck has the jaw on the hinge Pollen's model has had since 2026-12: the vendored robot above predates
+it, its jaw fixed to the head. `arena/mouth.py` articulates the room's duck only (no other event's
+physics changes, so `RUNNER_VERSION` stands), with numbers taken from Pollen's own model:
+
+| field | value |
+| --- | --- |
+| source | `pollen-robotics/microduck_rl`, `src/mjlab_microduck/robot/microduck/robot_walk.xml` |
+| commit | `5cb94acc14fd` (branch `develop`, 2026-12-08) |
+| licence | Apache-2.0 |
+| taken | the `jaw` body's placement, mass (15.75 g), centre of mass and inertia; the `mouth` hinge's axis and range (−5° to +30°); its servo's class (`chosen_actuator`: kp 0.55, force ±0.96 N m, damping, friction loss and armature) |
+
+No mesh or file is copied: the jaw's own meshes are the vendored robot's above. The rubber pads'
+collision boxes, their friction (1.0) and the grip site between them are the Arena's own.
+
+## Tidy Up's reference duck
+
+Tidy Up's reference duck is what a microduck runs: Pollen's official networks, vendored as published, the
+walk unretrained and the ground pick fine-tuned to reach the floor (below), combined into one ONNX by
+`arena/selector.py` (the command's `body[5]` chooses between them, as the robot's daemon chooses its network;
+the slot is zeroed before either sees it). The official ground pick is kept beside it, as published: it stops
+its beak 2.8 cm over the floor, by design.
+
+| field | value |
+| --- | --- |
+| source | https://huggingface.co/pollen-robotics/microduck-policies |
+| commit | `236d1835b03ac7b45d962efbf2fe3a6940206112` |
+| licence | Apache-2.0 |
+| `velstand.onnx` | sha256 `ce894d30b3343036d499bfac1102bdaa58d59a21c1b58401ecb70fb6a2f63e0a`: the walk and stand (trained at `pollen-robotics/microduck_rl@53fb7d1`, its manifest says) |
+| `alpha_ground_pick.onnx` | sha256 `ffbf5109982ff999b0ba53afe86b9ae731bbec679d67fb7f8ab4c52152c88872`: the ground pick, run by its manifest's phase (period 4 s, handed back at 0.7) |
+| vendored | 2026-12-14 |
+
+## Tidy Up's floor pick
+
+`tidy_floor_pick.onnx` is Pollen's ground pick taught to reach the floor, so the reference duck can take what
+lies on it. Its actor started bit for bit from `alpha_ground_pick.onnx` above (Apache-2.0) and was fine-tuned in
+`pollen-robotics/microduck_rl` (Apache-2.0) with the Arena's mouth and things replicated in its training, its
+critic trained anew; it is credited to the Apache-2.0 network it derives from. Its contract is the official one:
+61 observations, 14 actions at 50 Hz, the phase in the twist. It sees neither the room nor the things: the
+Arena's guide stands in for the robot's camera and time-of-flight sensor and lines the duck up.
+
+| field | value |
+| --- | --- |
+| derived from | `alpha_ground_pick.onnx`, sha256 `ffbf5109982ff999b0ba53afe86b9ae731bbec679d67fb7f8ab4c52152c88872` (microduck-policies@`236d1835`, Apache-2.0) |
+| training code | `pollen-robotics/microduck_rl@5cb94acc14fd` (Apache-2.0) |
+| trained | 2026-12-14, on one T4, run r2c, iteration 200 |
+| `tidy_floor_pick.onnx` | sha256 `e810717f19cbb5a5aebe1c14a11e918ca067182ce3070dfc95cee51a9637c237`: period 4 s, the mouth open from 0 and shut from 0.45, handed back at 0.95 |
+| `tidy-duck.onnx` | sha256 `32740c8f590eaa76e0f72cd7b2b1f076f43ba71948d577f4c76e09802da3d41b`: `python -m arena.selector velstand.onnx tidy_floor_pick.onnx tidy-duck.onnx` |
+
+No other file of the set, and nothing of `microduck_rl`'s meshes (CC BY-NC-SA 4.0), is copied; the
+things', places' and footstool's looks on the site are drawn procedurally.

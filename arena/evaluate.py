@@ -33,8 +33,16 @@ of ground the entry won, the marker's distance from the centre line towards its 
 the event's pit bonus when only the opponent went into the pit, minus it when only the entry
 did. The rating is the mean of those over every seed, and a higher one is better. The replay
 is the lower-median seed by score.
+
+A room (Tidy Up, arena/tidy.py) sweeps its guide's cruising speed as a race sweeps its command:
+every speed on the first seed, the best few by what the scan seed scored over every seed, the best
+score kept. A seed scores the points of the things it ends with put away, at the time the last of
+them was put away; the score is the seeds' mean points, a higher one better, and at equal points the
+sooner (`mean_tidy_points`). The replay is the median seed by its points, and it carries the things
+beside the duck.
 """
 
+import math
 import statistics
 from dataclasses import dataclass
 
@@ -44,6 +52,7 @@ from .constants import RUNNER_VERSION
 from .course import compile_course, compile_tug
 from .manifest import Manifest
 from .runner import Performer, run_once, run_stage
+from .tidy import compile_room, run_tidy
 from .timeline import Start, constant_timeline
 from .trace import SeedTrace, encode, encode_seeds
 from .tug import bout_score_cm, bout_status, entry_side, reference_duck, run_bout
@@ -56,14 +65,24 @@ class SeedResult:
     time_s: float | None
     # The centimetres a bout won (a pit counts its bonus); only a tug's seeds carry one.
     score_cm: float | None = None
+    # How many things the seed ended with put away, what they score and when the last of them was
+    # put away (arena/tidy.py seed_points); only a room's seeds carry them.
+    tidied: int | None = None
+    points: int | None = None
+    points_at_s: float | None = None
 
 
 def seed_row(result: SeedResult) -> dict:
     """A seed as the log and the API write it: a race's and a performance's with no centimetres,
-    a tug seed's with the centimetres it won."""
+    a tug seed's with the centimetres it won, a room's with the things it put away and their points."""
     row = {"seed": result.seed, "status": result.status, "time_s": result.time_s}
     if result.score_cm is not None:
         row["score_cm"] = result.score_cm
+    if result.tidied is not None:
+        row["tidied"] = result.tidied
+    if result.points is not None:
+        row["points"] = result.points
+        row["points_at_s"] = result.points_at_s
     return row
 
 
@@ -99,13 +118,25 @@ class Evaluation:
     string_settle: np.ndarray | None = None
     # A lights event: every seed of the scored command, keyed by seed; None on any other.
     seed_traces: dict[int, SeedTrace] | None = None
+    # A room's traced seed: its things' poses, (frames, THINGS, 7), and its settle's, the frame
+    # each thing was put away on (None for one it did not end with put away), every stretch a thing
+    # lay put away, and its duck's mouth, how far open each frame (rad); None but on a room
+    # (arena/tidy.py).
+    things: np.ndarray | None = None
+    things_settle: np.ndarray | None = None
+    tidied_at: tuple[int | None, ...] | None = None
+    away: tuple[tuple[int, int, int | None], ...] | None = None
+    mouth: np.ndarray | None = None
+    mouth_settle: np.ndarray | None = None
 
 
 def trace_file(result: Evaluation) -> bytes:
     """What a run stores: every seed's trace for a lights event, else the one traced run."""
     if result.seed_traces is not None:
         return encode_seeds(result.seed_traces)
-    return encode(result.trace, result.settle, result.string, result.string_settle)
+    return encode(result.trace, result.settle, result.string, result.string_settle,
+                  result.things, result.things_settle, result.tidied_at, result.mouth, result.mouth_settle,
+                  away=result.away)
 
 
 def mean_finish_time(per_seed: tuple[SeedResult, ...], time_limit_s: float) -> float:
@@ -118,6 +149,20 @@ def mean_ground_cm(per_seed: tuple[SeedResult, ...], time_limit_s: float) -> flo
     return statistics.fmean(r.score_cm for r in per_seed)
 
 
+def mean_tidy_points(per_seed: tuple[SeedResult, ...], time_limit_s: float, points) -> float:
+    """A room's, from its manifest's `points` ((name, points) a thing): the seeds' mean points, and at
+    equal points the sooner, as one number:
+
+        mean points + EPS * (1 - mean points_at_s / time limit),  EPS = gcd(points) / (2 * seeds)
+
+    Every seed's points are a sum of the table's, so two seed sets' mean points, unequal, differ by
+    gcd(points) / seeds at least, twice EPS, while the time's term stays between 0 and EPS: no time
+    outweighs a point."""
+    eps = math.gcd(*(value for _, value in points)) / (2 * len(per_seed))
+    mean_at = statistics.fmean(r.points_at_s for r in per_seed)
+    return statistics.fmean(r.points for r in per_seed) + eps * (1.0 - mean_at / time_limit_s)
+
+
 METRICS = {
     "mean_finish_time": mean_finish_time,
     # A voted event is still SCORED on its finish time — `metric` says how the
@@ -127,6 +172,8 @@ METRICS = {
     # while this registry had no function behind it.
     "votes": mean_finish_time,
     "mean_ground_cm": mean_ground_cm,
+    # A room's takes its manifest's points besides: `_evaluate_tidy` scores it with them.
+    "mean_tidy_points": mean_tidy_points,
 }
 
 
@@ -198,6 +245,8 @@ def evaluate_at(manifest: Manifest, policy, command_vx: float) -> Evaluation:
     speed is a leaderboard of who guessed best, which is the failure mode the
     sweep exists to remove.
     """
+    if manifest.course.kind == "room":
+        return _evaluate_tidy(manifest, policy, command_vx)
     model = compile_course(manifest)
     command = manifest.command_at(command_vx)
     outcomes = [
@@ -241,6 +290,8 @@ def evaluate(manifest: Manifest, policy, cast: tuple[Performer, ...] | None = No
         return _evaluate_rating(manifest, policy)
     if cast is not None:
         raise ValueError(f"{manifest.id} is a race: it races the entry alone, on the event's command")
+    if manifest.course.kind == "room":
+        return _evaluate_tidy(manifest, policy)
     model = compile_course(manifest)  # compiled once, reused for every run
     sweep = manifest.sweep
 
@@ -351,4 +402,58 @@ def _evaluate_stage(manifest: Manifest, policy, cast: tuple[Performer, ...] | No
         settle=outcome.settle,
         trace_seed=seed,
         runner_version=RUNNER_VERSION,
+    )
+
+
+def _evaluate_tidy(manifest: Manifest, policy, command_vx: float | None = None) -> Evaluation:
+    """A room: its guide's cruising speeds scanned on the first seed and the best `finalists` of them
+    by what that seed scored (its points, then the sooner) over every seed, the best score kept, ties
+    to the slower speed; or `command_vx` alone over every seed. The replay is the median seed by its
+    points, the sooner first at equal points."""
+    model = compile_room(manifest)  # compiled once: a run lays its own seed's mess out on it
+    limit = manifest.time_limit_s
+    outcomes: dict[tuple[float, int], object] = {}
+
+    def run(vx: float, seed: int):
+        if (vx, seed) not in outcomes:
+            outcomes[(vx, seed)] = run_tidy(manifest, policy, seed, model=model, command=manifest.command_at(vx))
+        return outcomes[(vx, seed)]
+
+    def worth(outcome) -> tuple[int, float]:
+        return -outcome.points, outcome.points_at_s  # the better first: more points, then the sooner
+
+    first = manifest.seeds[0]
+    speeds = manifest.sweep.speeds() if command_vx is None else (float(command_vx),)
+    # A scan point's progress is the things its seed put away: a room has no line to measure to.
+    scan = tuple(ScanPoint(command_vx=vx, status=run(vx, first).status, time_s=run(vx, first).time_s,
+                           progress_m=float(run(vx, first).tidied)) for vx in speeds)
+    shortlist = sorted(speeds, key=lambda vx: (*worth(run(vx, first)), vx))[:manifest.sweep.finalists]
+    best = None
+    for vx in shortlist:
+        per_seed = tuple(SeedResult(seed=s, status=run(vx, s).status, time_s=run(vx, s).time_s,
+                                    tidied=run(vx, s).tidied, points=run(vx, s).points,
+                                    points_at_s=run(vx, s).points_at_s) for s in manifest.seeds)
+        score = mean_tidy_points(per_seed, limit, manifest.tidy.points)
+        if best is None or (-score, vx) < (-best[0], best[1]):
+            best = (score, vx, per_seed)
+    score, vx, per_seed = best
+    ranked = sorted(per_seed, key=lambda r: (-r.points, r.points_at_s, r.seed))
+    traced = run(vx, ranked[(len(ranked) - 1) // 2].seed)
+    return Evaluation(
+        event_id=manifest.id,
+        score=score,
+        command_vx=vx,
+        seeds_finished=sum(1 for r in per_seed if r.status == "finish"),
+        per_seed=per_seed,
+        scan=scan,
+        trace=traced.trace,
+        settle=traced.settle,
+        trace_seed=traced.seed,
+        runner_version=RUNNER_VERSION,
+        things=traced.things,
+        things_settle=traced.things_settle,
+        tidied_at=traced.tidied_at,
+        away=traced.away,
+        mouth=traced.mouth,
+        mouth_settle=traced.mouth_settle,
     )

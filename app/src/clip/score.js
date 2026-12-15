@@ -3,7 +3,7 @@
 // function here and a name in the event's [clip] sounds.
 
 import { choirOf, voiceEvents } from "../duck-voice.js";
-import { isStage, isTug } from "../format.js";
+import { isRoom, isStage, isTug } from "../format.js";
 import { FALL_FILE, heistCues } from "../heist-sound.js";
 import { timetableOf } from "../lights.js";
 import { CTRL_DT, frameAt, frameCount } from "../replay.js";
@@ -53,12 +53,18 @@ const SOURCES = {
 
 /**
  * The stamp the clip lands, and whether it lands as a pass: a race won or a DNF, a performance
- * given or cut short, and a rated tug run as its replayed bout ended: a pass for a win.
+ * given or cut short, a rated tug run as its replayed bout ended: a pass for a win, and a room as
+ * its replayed seed ended: all tidy, or the points it scored, a pass for any.
  */
 export function clipVerdict(run) {
   if (isTug(run.event)) {
     const { status } = run.per_seed.find((seed) => seed.seed === run.trace_seed);
     return { stamp: BOUT_WORDS[status].toUpperCase(), pass: status === "won" || status === "pit_won" };
+  }
+  if (isRoom(run.event)) {
+    const { tidied, points = 0 } = run.per_seed.find((seed) => seed.seed === run.trace_seed);
+    const all = tidied === run.event.room.things.length;
+    return { stamp: all ? "ALL TIDY" : `${points} POINTS`, pass: points > 0 };
   }
   const pass = run.seeds_finished > 0;
   if (isStage(run.event)) return { stamp: pass ? "WELL DONE" : "CUT SHORT", pass };

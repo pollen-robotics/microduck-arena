@@ -51,8 +51,10 @@ NOTABLE_GAP_CM = 5.0
 
 
 def measure(manifest: Manifest) -> tuple[str, str]:
-    """What the board's score is called and counted in: a rating in centimetres where higher wins,
-    else a time in seconds."""
+    """What the board's score is called and counted in: a room's score in points, a rating in
+    centimetres where higher wins, else a time in seconds."""
+    if manifest.course.kind == "room":
+        return ("score", "points")
     return ("rating", "cm") if higher_wins(manifest.id) else ("time", "s")
 
 
@@ -63,6 +65,10 @@ def nature(manifest: Manifest) -> tuple[str, tuple[str, ...]]:
     if manifest.course.kind == "tug":
         return ("a pulling contest against the Arena's reference duck: the two are tied by a string "
                 "across a pit in a wrestling ring and each pulls by walking backwards"), ("tug",)
+    if manifest.course.kind == "room":
+        return ("a tidy-up: one duck puts five things away in a playroom, opening its real mouth and "
+                "taking each between its pads, the ball, the sock, the pencil and the phone, and pushing "
+                "the heavy sneaker up a ramp into its crate"), ("tidy",)
     length = f"{manifest.course.length_m:g} m"
     if manifest.lights is not None:
         return (f"a {length} sock heist: little microducks sneak up on a giant microduck's nest to "
@@ -111,6 +117,21 @@ def _rating_result(record: RunRecord, manifest: Manifest) -> Fact:
     return Fact("run#/result", text, "result", (traced,))
 
 
+def _tidy_result(record: RunRecord, manifest: Manifest) -> Fact:
+    """A room's: its score, and how many of the five things its seeds ended with put away."""
+    total = len(record.per_seed)
+    put = sum(s.tidied or 0 for s in record.per_seed)
+    worth = ", ".join(f"the {name} {points}" for name, points in manifest.tidy.points)
+    text = (f"The tidy-up score is {record.score:.2f} points over {total} seeds: they ended with {put} of "
+            f"the {5 * total} things put away between them. A thing scores its points when its seed ends "
+            f"with it in its place ({worth}), and at equal points the sooner they were scored the better.")
+    falls = sum(1 for s in record.per_seed if s.status == "fall")
+    if falls:
+        text += f" The duck fell on {falls} of them."
+    tags = ("clean",) if record.seeds_finished == total else ("fall",) if falls else ("partial",)
+    return Fact("run#/result", text, "result", tags)
+
+
 def _result(record: RunRecord, manifest: Manifest) -> Fact:
     if manifest.course.kind == "stage":
         # A performance is not a race: its length is the only time it has, and
@@ -120,6 +141,8 @@ def _result(record: RunRecord, manifest: Manifest) -> Fact:
         return Fact("run#/result", text, "result", ("performance",))
     if manifest.course.kind == "tug":
         return _rating_result(record, manifest)
+    if manifest.course.kind == "room":
+        return _tidy_result(record, manifest)
     who = f"@{record.user}"
     total = len(record.per_seed)
     how, tags = _unfinished(record)

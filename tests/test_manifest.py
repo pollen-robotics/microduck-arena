@@ -275,6 +275,7 @@ EXPECTED_CATEGORIES = {
     "sock-heist-6m": "race",
     "got-a-talent": "showcase",
     "tug-of-war": "versus",
+    "tidy-up": "race",
 }
 
 
@@ -307,6 +308,7 @@ def test_the_programme_has_a_declared_order_with_the_sprint_first():
         "hill-climb-1m5",
         "tug-of-war",
         "sock-heist-6m",
+        "tidy-up",
     ]
 
 
@@ -579,7 +581,9 @@ def test_only_a_tug_takes_a_rating_or_bouts(tmp_path, section):
 
 
 def test_higher_wins_reads_the_events_metric():
-    assert higher_wins("tug-of-war") and not any(map(higher_wins, ("sprint-2m", "got-a-talent", "no-such-event")))
+    # A tug's rating and a room's points: the more, the better.
+    assert higher_wins("tug-of-war") and higher_wins("tidy-up")
+    assert not any(map(higher_wins, ("sprint-2m", "got-a-talent", "no-such-event")))
 
 
 def tug(tmp_path, cup=CUP):

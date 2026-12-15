@@ -150,12 +150,13 @@ export function setJoint(rig, name, angle) {
 const JAW_MESHES = new Set(["jaw.stl", "jaw_soft.stl"]);
 const JAW_PIVOT = [-0.008, 0, -0.025];
 
-/** Hang the lower beak on a pivot and return it: a positive `rotation.y` opens the beak. */
-export function jawPivot(rig) {
+/** Hang the lower beak on a pivot, at `at` in the head's frame, and return it: a positive
+ * `rotation.y` opens the beak. A room's duck hangs it on Pollen's own jaw hinge (arena/mouth.py). */
+export function jawPivot(rig, at = JAW_PIVOT) {
   const body = rig.bodies.get("jaw_soft");
   const pivot = new Group();
   pivot.name = "jaw pivot";
-  pivot.position.set(...JAW_PIVOT);
+  pivot.position.set(...at);
   for (const mesh of body.children.filter((child) => JAW_MESHES.has(child.name))) {
     mesh.position.sub(pivot.position);
     pivot.add(mesh);

@@ -25,6 +25,14 @@ always carries its string.
 A lights event's run keeps every seed in its one file, the store paying per file: `trace_{s}`,
 `settle_{s}` and, for a duck the giant caught, `caught_{s}`, the frame it was caught on, an int32
 because a frame index past 2048 is not exact in float16. A replay plays every lane on one seed.
+
+A room's file carries its things beside its duck (arena/tidy.py): every thing's pose, its position
+and its quaternion, (frames, THINGS, 7), and its settle's, (settle + 1, THINGS, 7), float16 like
+the ducks while every value stays under FLOAT16_REACH; `tidied`, the frame each thing was put away
+on, -1 for one the seed did not end with put away, int32; and `away`, every stretch of frames a
+thing lay put away, rows of (thing, from, to), -1 for a `to` at the end, int32. As for the string,
+the key's presence is the version: a room's file stored without `away` is from when a thing put
+away stayed so.
 """
 
 import io
@@ -33,6 +41,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .constants import TRACE_WIDTH
+from .tidy import N_THINGS, POSE_WIDTH
 from .tug import STRING_POINTS
 
 # Below this, float16 places a value to within a millimetre.
@@ -76,6 +85,12 @@ def encode(
     settle: np.ndarray | None = None,
     string: np.ndarray | None = None,
     string_settle: np.ndarray | None = None,
+    things: np.ndarray | None = None,
+    things_settle: np.ndarray | None = None,
+    tidied_at: tuple[int | None, ...] | None = None,
+    mouth: np.ndarray | None = None,
+    mouth_settle: np.ndarray | None = None,
+    away: tuple[tuple[int, int, int | None], ...] | None = None,
 ) -> bytes:
     ducks = {"trace": trace} if settle is None else {"trace": trace, "settle": settle}
     _check_ducks(ducks)
@@ -84,8 +99,22 @@ def encode(
     for name, array in points.items():
         if array.shape[1:] != (STRING_POINTS, 3):
             raise ValueError(f"{name} must be (frames, {STRING_POINTS}, 3), got {array.shape}")
-    arrays, buffer = {**ducks, **points}, io.BytesIO()
-    np.savez_compressed(buffer, **{name: _on_the_wire(array) for name, array in arrays.items()})
+    poses = {name: array for name, array in (("things", things), ("things_settle", things_settle))
+             if array is not None}
+    for name, array in poses.items():
+        if array.ndim != 3 or array.shape[1:] != (N_THINGS, POSE_WIDTH):
+            raise ValueError(f"{name} must be (frames, {N_THINGS}, {POSE_WIDTH}), got {array.shape}")
+    openings = {name: array for name, array in (("mouth", mouth), ("mouth_settle", mouth_settle)) if array is not None}
+    for name, array in openings.items():
+        if array.ndim != 1:
+            raise ValueError(f"{name} must be (frames,), got {array.shape}")
+    arrays, buffer = {**ducks, **points, **poses, **openings}, io.BytesIO()
+    tidied = {} if tidied_at is None else {
+        "tidied": np.array([-1 if at is None else at for at in tidied_at], dtype=np.int32)}
+    if away is not None:
+        tidied["away"] = np.array([[k, start, -1 if end is None else end] for k, start, end in away],
+                                  dtype=np.int32).reshape(-1, 3)
+    np.savez_compressed(buffer, **{name: _on_the_wire(array) for name, array in arrays.items()}, **tidied)
     return buffer.getvalue()
 
 
@@ -120,3 +149,27 @@ def decode_string(blob: bytes) -> tuple[np.ndarray, np.ndarray]:
         if "string" not in loaded:
             raise ValueError("this trace holds no string")
         return loaded["string_settle"].astype(np.float32), loaded["string"].astype(np.float32)
+
+
+def decode_mouth(blob: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """A room's duck's mouth, float32 radians open: its settle's, then the timed ones."""
+    with np.load(io.BytesIO(blob)) as loaded:
+        if "mouth" not in loaded:
+            raise ValueError("this trace holds no mouth")
+        return loaded["mouth_settle"].astype(np.float32), loaded["mouth"].astype(np.float32)
+
+
+def decode_things(blob: bytes) -> tuple[np.ndarray, np.ndarray, list[int | None], list[tuple[int, int, int | None]]]:
+    """A room's things, float32: its settle's poses, the timed ones, the frame each thing was put away
+    on (None for one the seed did not end with put away), and every stretch a thing lay put away,
+    (thing, from, to), `to` None at the end: for a file stored before stretches were, a thing put away
+    lay so from its frame on."""
+    with np.load(io.BytesIO(blob)) as loaded:
+        if "things" not in loaded:
+            raise ValueError("this trace holds no things")
+        tidied = [None if int(at) < 0 else int(at) for at in loaded["tidied"]]
+        if "away" in loaded:
+            away = [(int(k), int(start), None if end < 0 else int(end)) for k, start, end in loaded["away"]]
+        else:
+            away = [(k, at, None) for k, at in enumerate(tidied) if at is not None]
+        return loaded["things_settle"].astype(np.float32), loaded["things"].astype(np.float32), tidied, away

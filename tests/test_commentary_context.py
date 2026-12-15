@@ -269,3 +269,19 @@ def test_a_rated_run_states_its_ground_its_wins_and_its_gap_in_centimetres():
         "or broke the simulation.")
     assert "close" in facts["run#/board"].tags
     assert nature(manifest)[1] == ("tug",)
+
+
+def test_a_rooms_run_states_its_points_what_its_seeds_ended_with_put_away_and_its_gap_in_points():
+    manifest = load_event("tidy-up")
+    tidied = (SeedResult(1, "finish", 120.0, tidied=5, points=150, points_at_s=120.0),
+              *(SeedResult(s, "timeout", None, tidied=1, points=30, points_at_s=40.0) for s in range(2, 5)),
+              SeedResult(5, "fall", None, tidied=0, points=0, points_at_s=180.0))
+    leader = run("carol", 60.5, "2026-09-10T10:00:00Z", finished=1, event="tidy-up", run_id="R0", per_seed=tidied)
+    mine = run("alice", 48.25, "2026-09-11T10:00:00Z", finished=1, event="tidy-up", run_id="R1", per_seed=tidied)
+    facts = {f.ref: f for f in result_facts(mine, manifest, [leader, mine], [])}
+    said = facts["run#/result"].text
+    assert said.startswith("The tidy-up score is 48.25 points over 5 seeds: they ended with 8 of the 25 things "
+                           "put away between them.")
+    assert all(f"the {name} {points}" in said for name, points in manifest.tidy.points)
+    assert said.endswith("the sooner they were scored the better. The duck fell on 1 of them.")
+    assert facts["run#/board"].text == "On the Tidy Up board this run ranks 2 of 2, 12.25 points behind the leader, @carol."

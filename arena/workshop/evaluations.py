@@ -125,6 +125,10 @@ def _measure(root, run, n: int, challenge, key: str | None) -> dict:
         body["string_b64"] = base64.b64encode(result.string.astype("<f4").tobytes()).decode("ascii")
     if result.seed_traces is not None:
         body["caught_frame"] = result.seed_traces[result.trace_seed].caught
+    if result.things is not None:
+        # A room's things beside its duck, timed frames only as its trace is, and when each was put away.
+        body["things_b64"] = base64.b64encode(result.things.astype("<f4").tobytes()).decode("ascii")
+        body["tidied_at"] = list(result.tidied_at)
     return body | {
         "score": result.score,
         "command_vx": result.command_vx,

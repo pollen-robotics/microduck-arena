@@ -66,6 +66,7 @@ def test_events_lists_the_whole_programme(client):
         "sock-heist-6m",
         "got-a-talent",
         "tug-of-war",
+        "tidy-up",
     }
 
 
@@ -461,7 +462,8 @@ def test_every_event_says_what_kind_of_course_it_is(client):
     api, _ = client
     courses = {e["id"]: e["course"] for e in api.get("/api/events").json()["events"]}
     assert courses == {"sprint-2m": "lane", "roller-sprint-2m": "lane", "hill-climb-1m5": "lane",
-                       "sock-heist-6m": "lane", "got-a-talent": "stage", "tug-of-war": "tug"}
+                       "sock-heist-6m": "lane", "got-a-talent": "stage", "tug-of-war": "tug",
+                       "tidy-up": "room"}
 
 
 def test_a_voted_events_publication_stands_where_its_votes_put_it(client):

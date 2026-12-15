@@ -23,9 +23,15 @@ RIGS = ("legs", "rollers")
 # a course, a showcase is judged by vote rather than measured at all, a versus
 # event rates a duck in bouts against a reference duck.
 CATEGORIES = {"race", "showcase", "versus"}
-METRICS = ("mean_finish_time", "votes", "mean_ground_cm")
+# `mean_tidy_points` is a room's (arena/tidy.py): the points of the things its seeds end with put
+# away, the earlier at equal points.
+METRICS = ("mean_finish_time", "votes", "mean_ground_cm", "mean_tidy_points")
 # Every other metric is a time or a count of votes: lower, or the vote's own rule.
-HIGHER_WINS = frozenset({"mean_ground_cm"})
+HIGHER_WINS = frozenset({"mean_ground_cm", "mean_tidy_points"})
+# A room's things, in arena/tidy.py's THINGS order: the names its [tidy] points give a value each. A
+# second copy on purpose, as BALLOT_PALETTE_SIZE is: arena/tidy.py reads the manifest, so the
+# manifest cannot read it; tests/test_tidy.py holds the two together.
+ROOM_THINGS = ("ball", "sock", "pen", "phone", "sneaker")
 
 # What an entry must be, in the policy manifest's own words
 # (mjlab_microduck.publish.manifest.KINDS): `perpetual` runs until told
@@ -33,7 +39,7 @@ HIGHER_WINS = frozenset({"mean_ground_cm"})
 # manifest.json names another kind than its event's (arena/hub_fetch.py).
 KINDS = ("episodic", "perpetual")
 
-COURSE_KINDS = ("lane", "stage", "tug")
+COURSE_KINDS = ("lane", "stage", "tug", "room")
 
 # The voting page has exactly this many colours to hand a lane: LANE_CSS (and
 # its 3D twin LANE_COLORS) in app/src/course.js. This is a second source of
@@ -78,6 +84,41 @@ class Tug:
     pit_depth_m: float
     string_m: float  # neck base to neck base, straight at the start
     kind: str = "tug"
+
+
+@dataclass(frozen=True)
+class Room:
+    """A playroom fenced by low walls, for a duck that tidies it (arena/tidy.py): no lane, no line
+    to cross. The duck starts at the origin facing +x; the room runs `back_m` behind it and
+    `size_m[0]` deep in all along x, `size_m[1]` wide along y, centred on y = 0."""
+
+    size_m: tuple[float, float]
+    back_m: float
+    wall_height_m: float
+    kind: str = "room"
+
+
+@dataclass(frozen=True)
+class Tidy:
+    """Tidy Up's rules and its guide (arena/tidy.py).
+
+    The duck's real mouth (arena/mouth.py) holds what its pads grip, and nothing else does. Every
+    seed lays the sneaker out anew, at least `spacing_m` from the furniture.
+
+    The guide is the course's, as the heading hold is a lane's: every step it writes the command's
+    twist toward what the duck is to tidy next, its head pose and its mouth's servo. It walks the
+    duck between things with the head at `walk_head` (neck pitch, head pitch, in radians from the
+    default pose), and turns it at `gain` times its heading error, at no more than `max_yaw_rate`.
+
+    `points` is what each thing scores, `(name, points)` in ROOM_THINGS order: a seed scores the
+    things it ends with put away in their places (arena/tidy.py `seed_points`).
+    """
+
+    spacing_m: float
+    walk_head: tuple[float, float]
+    gain: float
+    max_yaw_rate: float
+    points: tuple[tuple[str, int], ...]
 
 
 @dataclass(frozen=True)
@@ -298,10 +339,11 @@ class Manifest:
     time_limit_s: float
     metric: str
     seeds: tuple[int, ...]
-    course: Course | Stage | Tug
+    course: Course | Stage | Tug | Room
     start: Start
     termination: Termination
-    # None on a stage, which plays the entry's timeline rather than a speed.
+    # None on a stage, which plays the entry's timeline rather than a speed. A room's is its guide's
+    # cruising speed.
     sweep: Sweep | None
     # 13 values, held constant for the whole run. A tuple rather than an ndarray:
     # an ndarray would be mutable in place despite frozen=True, letting one bad
@@ -321,6 +363,8 @@ class Manifest:
     bout: BoutRules | None = None
     # Only a versus event has one.
     cup: CupRules | None = None
+    # Only a room has them: what tidies it, and the guide that asks the duck to (arena/tidy.py).
+    tidy: Tidy | None = None
 
     def command_at(self, vx: float) -> tuple[float, ...]:
         """This event's command, with the forward speed replaced.
@@ -497,6 +541,56 @@ def _tug(raw: dict) -> Tug:
     return course
 
 
+def _room(raw: dict) -> Room:
+    _refuse_unknown(raw, {"kind", "size_m", "back_m", "wall_height_m"}, "[course]")
+    size = _require(raw, "size_m", "[course]")
+    if not isinstance(size, list) or len(size) != 2 or not all(_number(v) and v > 0 for v in size):
+        raise ManifestError(
+            f"[course]: a room's size_m must be two positive numbers, depth along x then width along y, got {size!r}"
+        )
+    back, height = (_require(raw, key, "[course]") for key in ("back_m", "wall_height_m"))
+    if not (_number(back) and _number(height)) or back <= 0 or height <= 0:
+        raise ManifestError(f"[course]: a room's back_m and wall_height_m must be positive, got {back!r}, {height!r}")
+    if back >= size[0]:
+        raise ManifestError(f"[course]: a room's back_m must be shorter than its depth, got {back!r} in {size[0]!r}")
+    return Room(size_m=(float(size[0]), float(size[1])), back_m=float(back), wall_height_m=float(height))
+
+
+def _tidy(raw: dict, path: Path) -> Tidy:
+    where = f"{path}: [tidy]"
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where} must be a table")
+    names = ("spacing_m", "gain", "max_yaw_rate")
+    _refuse_unknown(raw, {*names, "walk_head", "points"}, "[tidy]")
+    values = {}
+    for key in names:
+        value = _require(raw, key, "[tidy]")
+        if not _number(value) or value <= 0:
+            raise ManifestError(f"{where} {key} must be a positive number, got {value!r}")
+        values[key] = float(value)
+    head = _require(raw, "walk_head", "[tidy]")
+    if not isinstance(head, list) or len(head) != 2 or not all(_number(v) for v in head):
+        raise ManifestError(f"{where} walk_head must be two numbers, neck pitch then head pitch, got {head!r}")
+    return Tidy(**values, walk_head=(float(head[0]), float(head[1])), points=_points(raw, where))
+
+
+def _points(raw: dict, where: str) -> tuple[tuple[str, int], ...]:
+    """A room's points: a whole number above zero for each of its things, and for nothing else."""
+    table = _require(raw, "points", "[tidy]")
+    if not isinstance(table, dict):
+        raise ManifestError(f"{where} points must be a table of the room's things, got {table!r}")
+    missing = [name for name in ROOM_THINGS if name not in table]
+    unknown = sorted(set(table) - set(ROOM_THINGS))
+    if missing or unknown:
+        raise ManifestError(f"{where} points must name exactly the room's things {list(ROOM_THINGS)}: "
+                            f"missing {missing}, unknown {unknown}")
+    for name in ROOM_THINGS:
+        # bool first: TOML's true is a Python int, and would otherwise read as 1.
+        if isinstance(table[name], bool) or not isinstance(table[name], int) or table[name] <= 0:
+            raise ManifestError(f"{where} points: {name} must be a whole number above 0, got {table[name]!r}")
+    return tuple((name, table[name]) for name in ROOM_THINGS)
+
+
 def _rating(raw: dict, path: Path) -> Rating:
     _refuse_unknown(raw, {"reference", "pit_bonus_cm"}, "[rating]")
     name = str(_require(raw, "reference", "[rating]"))
@@ -606,6 +700,8 @@ def load_manifest(path: Path) -> Manifest:
         )
     if kind != "tug" and ("rating" in raw or "bout" in raw):
         raise ManifestError(f"{path}: only a tug takes [rating] and [bout]")
+    if (kind == "room") != (metric == "mean_tidy_points") or (kind == "room") != ("tidy" in raw):
+        raise ManifestError(f"{path}: [course] kind 'room' goes with metric 'mean_tidy_points' and a [tidy] section")
 
     if (category == "versus") != ("cup" in raw):
         raise ManifestError(
@@ -641,6 +737,16 @@ def load_manifest(path: Path) -> Manifest:
         if "steering" in raw:
             raise ManifestError(f"{path}: a stage has no lane to hold a heading down, so it takes no [steering]")
         course, sweep = _stage(course_raw), None
+    elif kind == "room":
+        if rig != "legs":
+            raise ManifestError(f"{path}: a room is tidied on foot, so it is for rig 'legs'")
+        for section in ("vote", "lights", "steering"):
+            if section in raw:
+                raise ManifestError(f"{path}: a room takes no [{section}]: its guide steers the duck")
+        if category != "race":
+            raise ManifestError(f"{path}: a room is timed, so its category is 'race'")
+        course = _room(course_raw)
+        sweep = _sweep(_require(raw, "sweep", str(path)), path)
     else:
         course = Course(
             kind=kind,
@@ -714,6 +820,7 @@ def load_manifest(path: Path) -> Manifest:
         rating=rating,
         bout=bout,
         cup=_cup(raw["cup"], path) if "cup" in raw else None,
+        tidy=_tidy(raw["tidy"], path) if "tidy" in raw else None,
     )
 
 
@@ -738,6 +845,25 @@ def higher_wins(event_id: str) -> bool:
         return load_event(event_id).metric in HIGHER_WINS
     except ManifestError:
         return False
+
+
+@functools.cache
+def _metric(event_id: str) -> str | None:
+    try:
+        return load_event(event_id).metric
+    except ManifestError:
+        return None
+
+
+def score_line(event_id: str, score: float) -> str:
+    """A run's score as a commit message or a log line writes it: a tug's rating in centimetres, a
+    room's points, any other score a time."""
+    metric = _metric(event_id)
+    if metric == "mean_ground_cm":
+        return f"{score:.1f} cm"
+    if metric == "mean_tidy_points":
+        return f"{score:.2f} pts"
+    return f"{score:.3f}s"
 
 
 @functools.cache

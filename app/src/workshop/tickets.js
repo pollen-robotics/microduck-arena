@@ -13,22 +13,29 @@ const WHERE = { "hf-jobs": "HF Jobs · L4", local: "This machine" };
 
 export const seconds = (s) => `${s.toFixed(2)} s`;
 
-// The tug's rating is centimetres of string won: the higher, the stronger. Elsewhere the lower, the faster.
-const strongest = (metric) => metric === "mean_ground_cm";
+// The tug's rating is centimetres of string won, a room's score its points: the higher, the stronger.
+// Elsewhere the lower, the faster.
+const strongest = (metric) => metric === "mean_ground_cm" || metric === "mean_tidy_points";
 
-/** A checkpoint's score in its event's unit: "10.0 cm", or seconds. */
-export const measure = (value, metric) => (strongest(metric) ? `${value.toFixed(1)} cm` : seconds(value));
+// A room's checkpoint counts the points its seeds scored, whether or not one tidied all five.
+const counts = (c, metric) => c.seeds_finished > 0 || metric === "mean_tidy_points";
+
+/** A checkpoint's score in its event's unit: "10.0 cm", "18.48 pts", or seconds. */
+export const measure = (value, metric) => {
+  if (metric === "mean_tidy_points") return `${value.toFixed(2)} pts`;
+  return strongest(metric) ? `${value.toFixed(1)} cm` : seconds(value);
+};
 
 function describe(c, metric) {
   if (c.status === "queued") return `Checkpoint ${c.n}: not evaluated yet`;
   if (c.status === "failed") return `Checkpoint ${c.n}: could not be evaluated`;
-  if (!c.seeds_finished) return `Checkpoint ${c.n}: no seed finishes`;
+  if (!counts(c, metric)) return `Checkpoint ${c.n}: no seed finishes`;
   return `Checkpoint ${c.n}: ${measure(c.score, metric)}, ${c.seeds_finished}/${c.seeds_total} seeds`;
 }
 
-/** A bar per checkpoint, as tall as its score against the best one (a tug's, from its worst to its best); `future` adds the empty slots still to come. */
+/** A bar per checkpoint, as tall as its score against the best one (a tug's or a room's, from its worst to its best); `future` adds the empty slots still to come. */
 export function bars(checkpoints, best, { future = [], onPick = null, metric } = {}) {
-  const scores = checkpoints.filter((c) => c.status === "evaluated" && c.seeds_finished > 0).map((c) => c.score);
+  const scores = checkpoints.filter((c) => c.status === "evaluated" && counts(c, metric)).map((c) => c.score);
   const top = strongest(metric) ? Math.max(...scores) : Math.min(...scores);
   const low = Math.min(...scores);
   const row = el("div", "bars");
@@ -36,7 +43,7 @@ export function bars(checkpoints, best, { future = [], onPick = null, metric } =
     const bar = el("i");
     if (c.status === "queued") bar.className = "queued";
     else if (c.status === "failed") bar.className = "failed";
-    else if (!c.seeds_finished) bar.className = "dnf";
+    else if (!counts(c, metric)) bar.className = "dnf";
     else {
       const height = !strongest(metric) ? Math.max(6, Math.round((top / c.score) * 100))
         : top === low ? 100 : Math.round(6 + (94 * (c.score - low)) / (top - low));

@@ -4,7 +4,7 @@
 // preselected, but a DNF never is, because a lane showing a duck that never
 // finished reads as a bug rather than a result.
 
-import { formatRate, formatScore, formatSeeds, formatSpeed, isStage, isTug } from "./format.js";
+import { formatRate, formatScore, formatSeeds, formatSpeed, isRoom, isStage, isTug } from "./format.js";
 import { LANE_CSS } from "./course.js";
 import { onDuckPanel, onWheels, popFrom } from "./onduck.js";
 import { runHref } from "./router.js";
@@ -48,11 +48,13 @@ const ENV_ICON =
  */
 export function buildRows(rows, { me = null, selected = null, metric } = {}) {
   let lanes = 0;
+  // A room's board counts the points every seed scored (arena/tidy.py): no row of it is a DNF.
+  const counted = (row) => row.seeds_finished > 0 || metric === "mean_tidy_points";
   // The leader is the best PUBLISHED finisher — not simply rank 1, because a
   // DNF ahead of it does not count.
-  const leaderId = rows.find((row) => row.seeds_finished > 0)?.run_id;
+  const leaderId = rows.find(counted)?.run_id;
   return rows.map((row) => {
-    const dnf = row.seeds_finished === 0;
+    const dnf = !counted(row);
     // Published rows fill the lanes up to the cap.
     const racing = selected
       ? Boolean(row.run_id && selected.has(row.run_id))
@@ -66,7 +68,7 @@ export function buildRows(rows, { me = null, selected = null, metric } = {}) {
       // The speed the harness found for THIS policy. Two rows with similar
       // times can have reached them very differently, and that is the most
       // interesting column on the board.
-      speed: formatSpeed(row.command_vx, { finished: row.seeds_finished }),
+      speed: formatSpeed(row.command_vx, { finished: dnf ? 0 : 1 }),
       seeds: formatSeeds(row.seeds_finished, row.seeds_total),
       // Whether a download exists is the SERVER's decision (see
       // RunRecord.offers_download): a Hub-published policy offers one while the
@@ -127,13 +129,15 @@ export function renderBoard(
   // neither column means anything.
   const stage = isStage(event) || isTug(event);
   const rated = isTug(event);
+  // A room's column is its score in points.
+  const heading = rated ? "rating" : isRoom(event) ? "score" : "time";
 
   const table = document.createElement("table");
   table.className = "board";
   table.innerHTML =
     "<thead><tr><th class='tab'></th><th class='rank'>place</th><th>who</th>" +
     "<th>policy</th>" +
-    (voted ? "<th class='rate'>rating</th>" : `<th class='time'>${rated ? "rating" : "time"}</th>`) +
+    (voted ? "<th class='rate'>rating</th>" : `<th class='time'>${heading}</th>`) +
     (stage ? "" : "<th class='speed'>m/s</th><th class='seeds'>seeds</th>") +
     "<th class='record'>record</th>" +
     "<th class='env'></th><th class='grab'></th>" +

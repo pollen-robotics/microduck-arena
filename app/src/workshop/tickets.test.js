@@ -36,6 +36,15 @@ describe("a ticket", () => {
     expect(summary({ ...TICKET, checkpoints: rows, best: 1 }, false, "mean_ground_cm").textContent).toBe("Best: checkpoint 1 · 10.0 cm · 5/5");
   });
 
+  it("a room's bars span its worst to its best, in points, every checkpoint counted tidied whole or not", () => {
+    const rows = [row(0, 6, 0), row(1, 18.48, 0), row(2, 12, 1)];
+    const drawn = [...bars(rows, 1, { metric: "mean_tidy_points" }).children];
+    expect(drawn.map((b) => b.style.height)).toEqual(["6%", "100%", "51%"]);
+    expect(drawn.map((b) => b.className)).toEqual(["", "best", ""]);
+    expect(drawn[0].title).toBe("Checkpoint 0: 6.00 pts, 0/5 seeds");
+    expect(summary({ ...TICKET, checkpoints: rows, best: 1 }, false, "mean_tidy_points").textContent).toBe("Best: checkpoint 1 · 18.48 pts · 0/5");
+  });
+
   it("reads the official time from the entry's line", () => {
     expect(officialTime("entered on sprint-2m: 4.892 s (5/5 seeds) at 0.55 m/s")).toBe("4.89 s");
   });

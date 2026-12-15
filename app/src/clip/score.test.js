@@ -39,6 +39,14 @@ describe("clipVerdict", () => {
     expect(clipVerdict(stage)).toEqual({ stamp: "WELL DONE", pass: true });
     expect(clipVerdict({ ...stage, seeds_finished: 0 })).toEqual({ stamp: "CUT SHORT", pass: false });
   });
+  it("stamps a room with how its replayed seed ended: all tidy, or the points it scored, a pass for any", () => {
+    const room = { id: "tidy-up", course: "room", metric: "mean_tidy_points", room: { things: new Array(5).fill({}) } };
+    const replayed = (seed) => ({ event: room, seeds_finished: 1, trace_seed: 2,
+      per_seed: [{ seed: 1, status: "finish", tidied: 5, points: 150 }, { seed: 2, ...seed }] });
+    expect(clipVerdict(replayed({ status: "finish", tidied: 5, points: 150 }))).toEqual({ stamp: "ALL TIDY", pass: true });
+    expect(clipVerdict(replayed({ status: "timeout", tidied: 2, points: 40 }))).toEqual({ stamp: "40 POINTS", pass: true });
+    expect(clipVerdict(replayed({ status: "fall", tidied: 0, points: 0 }))).toEqual({ stamp: "0 POINTS", pass: false });
+  });
 });
 
 describe("clipScore", () => {

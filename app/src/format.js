@@ -2,6 +2,9 @@
 // DOM. Everything the page shows a human goes through here.
 
 export function formatScore(value, { finished, metric } = {}) {
+  // A room's score is the points its seeds' things scored, so it is a result even when no seed tidied
+  // all five (arena/tidy.py): never a DNF.
+  if (metric === "mean_tidy_points") return `${value.toFixed(2)} pts`;
   // A DNF is scored at the event's time limit. Printing that number would read
   // as an achieved time, so say what actually happened instead.
   if (finished === 0) return "DNF";
@@ -49,6 +52,9 @@ export const isStage = (event) => event?.course === "stage";
 /** Whether an event is the tug of war: two ducks pull on a string, a duck rated in centimetres won from the reference. */
 export const isTug = (event) => event?.course === "tug";
 
+/** Whether an event is a room: Tidy Up, a duck putting five things away (arena/tidy.py). */
+export const isRoom = (event) => event?.course === "room";
+
 /**
  * The event's parameters as labelled pairs.
  *
@@ -75,6 +81,17 @@ export function formatEventFacts(event) {
       { label: "course", value: `${event.ring_m} m ring, ${event.pit_m} m pit` },
       { label: "bout", value: `up to ${event.bout.time_limit_s} s` },
       { label: "rig", value: event.rig },
+    ];
+  }
+  if (isRoom(event)) {
+    return [
+      { label: "room", value: `${event.size_m[0]} × ${event.size_m[1]} m, ${event.room.things.length} things` },
+      { label: "time", value: `up to ${event.time_limit_s} s` },
+      { label: "rig", value: event.rig },
+      {
+        label: "guide speed sweep",
+        value: `${event.sweep_lo.toFixed(2)}–${event.sweep_hi.toFixed(2)} m/s · ${event.sweep_count}`,
+      },
     ];
   }
   return [

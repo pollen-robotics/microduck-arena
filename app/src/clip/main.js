@@ -3,11 +3,11 @@
 // asks for the soundtrack once. ?run=<id>&layout=landscape|vertical&frame=N, or
 // ?match=<id> for a cup's match.
 
-import { getBoutSettle, getBoutString, getBoutTrace, getMatch, getRun, getSettle, getString, getTrace } from "../api.js";
+import { getBoutSettle, getBoutString, getBoutTrace, getMatch, getRun, getSettle, getString, getThings, getTrace } from "../api.js";
 import { boutLane } from "../bouts.js";
 import { credit, replaySeed, stageDucks } from "../cast.js";
 import { LANE_COLORS } from "../course.js";
-import { formatScore, isStage, isTug } from "../format.js";
+import { formatScore, isRoom, isStage, isTug } from "../format.js";
 import { lanesFor } from "../lanes.js";
 import { CTRL_DT, TRACE_WIDTH, frameCount, leadIn, standing } from "../replay.js";
 import { ratingLane } from "../tug.js";
@@ -54,8 +54,9 @@ function letter(run) {
     $("fig-time").nextElementSibling.textContent = "length";
     $("fig-place").parentElement.hidden = true;
   } else {
-    // A rated run's number is its rating, and it ranks the board.
+    // A rated run's number is its rating, a room's its score in points, and either ranks the board.
     if (isTug(run.event)) $("fig-time").nextElementSibling.textContent = "rating";
+    if (isRoom(run.event)) $("fig-time").nextElementSibling.textContent = "score";
     $("fig-place").textContent = run.on_board && !run.withdrawn ? `#${run.rank}` : "—";
   }
   $("fig-points").textContent = earned > 0 ? `+${earned}` : "—";
@@ -117,13 +118,14 @@ async function main() {
   const lanes = lanesFor(run);
   const stage = isStage(run.event);
   const tug = isTug(run.event);
+  const room = isRoom(run.event);
   // One trace and one settle per duck: a race's lane has one, a stage's troupe every duck; a tug's
-  // lane its string too, settle and all.
+  // lane its string too, settle and all, and a room's its things.
   const seed = replaySeed(run.event, run); // a lights event: every lane plays the run's own trace seed
   const [traces, settles, strings] = await Promise.all([
     Promise.all(lanes.map((lane) => getTrace(lane.run_id, seed))),
     Promise.all(lanes.map((lane) => getSettle(lane.run_id, seed).then(standing))),
-    Promise.all(tug ? lanes.map((lane) => getString(lane.run_id)) : []),
+    Promise.all(tug ? lanes.map((lane) => getString(lane.run_id)) : room ? lanes.map((lane) => getThings(lane.run_id)) : []),
   ]);
   // Every lane from where its ducks stand, all in step.
   const settle = Math.max(...settles.map(([first]) => frameCount(first)));
@@ -154,6 +156,7 @@ async function main() {
                 trace: replays[i],
                 lead: settle,
                 ...(run.event.lights && { traceSeed: run.trace_seed, caught: traces[i].caught }),
+                ...(room && { things: strings[i] }),
               }),
       }))
       // The camera stands beyond the last lane: reversed, the author's duck is
